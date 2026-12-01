@@ -33,6 +33,13 @@ jobs:
 
       - name: Build
         run: npm run build
+        # Optional TURN relay for players who cannot connect directly; see
+        # src/net/iceServers.ts. Set these under Settings > Secrets and
+        # variables > Actions > Variables. Unset means STUN only.
+        env:
+          VITE_TURN_URLS: ${{ vars.VITE_TURN_URLS }}
+          VITE_TURN_USERNAME: ${{ vars.VITE_TURN_USERNAME }}
+          VITE_TURN_CREDENTIAL: ${{ vars.VITE_TURN_CREDENTIAL }}
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

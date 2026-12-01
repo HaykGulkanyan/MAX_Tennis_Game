@@ -14,6 +14,7 @@
 import { Peer } from 'peerjs';
 import type { DataConnection } from 'peerjs';
 import { sanitizeProfile } from '../game/avatar';
+import { HAS_TURN, PEER_OPTIONS } from './iceServers';
 import type {
   ClientMessage,
   ConnectionStatus,
@@ -253,6 +254,9 @@ function safely(run: () => void, onError?: (message: string) => void): void {
  */
 const CONNECTION_OPTIONS = { serialization: 'json', reliable: true } as const;
 
+/** How long a guest waits for the data channel before giving up. */
+const JOIN_TIMEOUT_MS = 20_000;
+
 /** Narrow unknown wire data to one of our message unions. */
 function asMessage<T extends { kind: string }>(data: unknown): T | null {
   if (typeof data !== 'object' || data === null) return null;
@@ -287,7 +291,7 @@ export function startHost(callbacks: HostCallbacks): Promise<HostHandle> {
     }
 
     const roomCode = generateRoomCode();
-    const peer = new Peer(peerIdForRoom(roomCode), { debug: 0 });
+    const peer = new Peer(peerIdForRoom(roomCode), PEER_OPTIONS);
 
     const peers = new Map<string, HostPeerRecord>();
 
@@ -582,11 +586,19 @@ export function joinRoom(
     // The guest takes a broker-assigned random id; only the host needs a
     // predictable one, and asking for a fixed id here would collide whenever
     // the same person opened the link in two tabs.
-    const peer = new Peer({ debug: 0 });
+    const peer = new Peer(PEER_OPTIONS);
 
     let connection: DataConnection | null = null;
     let settled = false;
     let closed = false;
+    let joinTimer: number | null = null;
+
+    const clearJoinTimer = () => {
+      if (joinTimer !== null) {
+        window.clearTimeout(joinTimer);
+        joinTimer = null;
+      }
+    };
 
     const fail = (message: string) => safely(() => callbacks.onError(message));
     const status = (value: ConnectionStatus) =>
@@ -605,6 +617,7 @@ export function joinRoom(
       close(): void {
         if (closed) return;
         closed = true;
+        clearJoinTimer();
         if (connection) {
           connection.removeAllListeners();
           try {
@@ -631,6 +644,13 @@ export function joinRoom(
         return;
       }
       settled = true;
+      clearJoinTimer();
+      // Detach the half-open channel too, or destroying the peer fires its
+      // 'close' and reports 'closed' over the error we are about to show.
+      if (connection) {
+        connection.removeAllListeners();
+        connection = null;
+      }
       peer.removeAllListeners();
       try {
         peer.destroy();
@@ -641,6 +661,19 @@ export function joinRoom(
     };
 
     status('connecting');
+
+    // When the two browsers cannot reach each other and there is no relay,
+    // WebRTC can sit in "checking" for a long time without raising anything,
+    // which used to leave the joiner on "Connecting..." forever.
+    joinTimer = window.setTimeout(() => {
+      joinTimer = null;
+      if (closed || settled) return;
+      settleError(
+        HAS_TURN
+          ? 'Could not reach the host. Check that their room is still open, then try again.'
+          : 'Could not open a direct connection to the host. Your networks may block peer-to-peer play; try another network (e.g. both on the same Wi-Fi).',
+      );
+    }, JOIN_TIMEOUT_MS);
 
     peer.on('open', () => {
       if (closed) return;
@@ -657,6 +690,7 @@ export function joinRoom(
         if (closed) return;
         if (!settled) {
           settled = true;
+          clearJoinTimer();
           status('connected');
           resolve(handle);
         }

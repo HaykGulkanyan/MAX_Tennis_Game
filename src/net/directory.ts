@@ -24,6 +24,7 @@
 
 import { Peer } from 'peerjs';
 import type { DataConnection } from 'peerjs';
+import { PEER_OPTIONS } from './iceServers';
 
 export type RoomInfo = {
   /** The room code, as in an invite link. */
@@ -218,7 +219,7 @@ export function connectDirectory(callbacks: DirectoryCallbacks): DirectoryHandle
   /** Try to become the directory. The broker decides if two try at once. */
   function claim(): void {
     if (closed || directory) return;
-    const candidate = new Peer(DIRECTORY_ID, { debug: 0 });
+    const candidate = new Peer(DIRECTORY_ID, PEER_OPTIONS);
     candidate.on('open', () => {
       if (closed) {
         candidate.destroy();
@@ -349,7 +350,7 @@ export function connectDirectory(callbacks: DirectoryCallbacks): DirectoryHandle
   /* ---------------- Start ---------------- */
 
   try {
-    member = new Peer({ debug: 0 });
+    member = new Peer(PEER_OPTIONS);
     member.on('open', () => seek());
     member.on('error', (error: unknown) => {
       const type = (error as { type?: string } | null)?.type;
