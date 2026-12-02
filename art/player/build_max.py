@@ -27,7 +27,7 @@ import sys
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_player as bp  # noqa: E402  (resets the scene, defines the rig tools)
@@ -263,6 +263,67 @@ def clear_of_torso(target, side):
     return (x, y, z)
 
 
+# --------------------------------------------------------------------------
+# A real wrist
+# --------------------------------------------------------------------------
+
+# How far a hand may turn away from its forearm: a wrist bends roughly this
+# far before it looks broken, and the forearm can roll further than it bends.
+WRIST_BEND = math.radians(35)
+WRIST_ROLL = math.radians(80)
+
+_shared_solve_arm = bp.solve_arm
+_racket_move = {}
+
+
+def _limit(q, max_angle):
+    axis, angle = q.to_axis_angle()
+    if angle > math.pi:
+        angle, axis = 2 * math.pi - angle, -axis
+    return Quaternion(axis, min(angle, max_angle))
+
+
+def solve_arm_with_wrist(rig, side, wrist_target, hand_world, pole):
+    """
+    The shared arm solver turns the hand to aim the racket exactly where the
+    key pose says, however far that bends the wrist. On the default player
+    that stays hidden; Max's hands follow the hand bone fully, so his wrist
+    folded at impossible angles and looked broken. Here the hand may only
+    bend WRIST_BEND and roll WRIST_ROLL away from the forearm, and the
+    racket, fixed in the hand, gives way instead of the wrist.
+
+    The off hand, when it is on the racket (a two-handed backhand), moves
+    with wherever the racket actually ended up, so it stays on the grip.
+    """
+    if side == "L" and "move" in _racket_move:
+        if (hand_world.translation - _racket_move["grip"]).length < 0.22:
+            hand_world = _racket_move["move"] @ hand_world
+            wrist_target = hand_world.translation.copy()
+    _shared_solve_arm(rig, side, wrist_target, hand_world, pole)
+
+    pb = rig.pose.bones
+    fa, hd = pb[f"forearm.{side}"], pb[f"hand.{side}"]
+    straight = bp.posed_rot(fa) @ bp.rest3(hd)      # hand in line with the forearm
+    asked = hd.matrix.to_3x3()
+    turn = (asked @ straight.inverted()).to_quaternion()
+    # Split the turn into roll about the forearm and bend off it; limit each.
+    axis = (fa.tail - fa.head).normalized()
+    v = Vector((turn.x, turn.y, turn.z))
+    p = axis * v.dot(axis)
+    roll = Quaternion((turn.w, p.x, p.y, p.z))
+    roll = roll.normalized() if roll.magnitude > 1e-6 else Quaternion()
+    bend = turn @ roll.inverted()
+    limited = (_limit(bend, WRIST_BEND) @ _limit(roll, WRIST_ROLL)).to_matrix()
+    m = (limited @ straight).to_4x4()
+    m.translation = hd.head.copy()
+    hd.matrix = m
+    bpy.context.view_layer.update()
+
+    if side == "R":
+        _racket_move["move"] = hd.matrix @ hand_world.inverted()
+        _racket_move["grip"] = (hand_world @ bp.RACKET_OFFSET["R"]).translation
+
+
 def grip_frame(f=1):
     """Where the racket sits in Max's hand at rest (arms hanging, thumb forward)."""
     X = lambda p: Vector((p.x * f, p.y, p.z))
@@ -270,7 +331,9 @@ def grip_frame(f=1):
     hand_dir = (tip - wrist).normalized()
     thumb = Vector((0, 1, 0))
     palm = thumb.cross(hand_dir).normalized() * f
-    shaft = (thumb * 0.93 + hand_dir * 0.36).normalized()
+    # The handle runs diagonally across the palm, about 55 degrees off the
+    # line of the hand, so the racket carries on roughly from the forearm.
+    shaft = (thumb * 0.82 + hand_dir * 0.57).normalized()
     x = (palm - shaft * palm.dot(shaft)).normalized()
     y = shaft.cross(x)
     m = Matrix((x, y, shaft)).transposed().to_4x4()
@@ -424,6 +487,7 @@ def main():
     bpy.context.view_layer.update()
 
     bp.BONES = bones()
+    bp.solve_arm = solve_arm_with_wrist
     rig = bp.build_armature()
 
     racket, strings = bp.build_racket()
@@ -544,7 +608,7 @@ def keep_face_clear(name, keys):
         out.insert(3, (0.23, through(contact, (0.05, 0.3, 0.95), (-0.6, 0.6, 0.1))))
         out.insert(-1, (0.67, recover(ready, (-0.1, 0.3, 0.82), (-0.45, 0.8, -0.25))))
     elif name == "Backhand":
-        out = [(t, finish(p, (0.34, -0.04, 1.08), (0.7, -0.55, 0.45)) if t >= 0.3 and t < 0.8 else p)
+        out = [(t, finish(p, (0.4, -0.06, 1.02), (0.75, -0.5, 0.35)) if t >= 0.3 and t < 0.8 else p)
                for t, p in keys]
         out.insert(3, (0.23, through(contact, (0.0, 0.3, 0.95), (0.6, 0.6, 0.1))))
         out.insert(-1, (0.67, recover(ready, (0.32, 0.26, 0.82), (0.35, 0.85, -0.25))))
