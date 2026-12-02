@@ -222,7 +222,7 @@ def to_max(p):
     if q["grip"][0] > -0.02 and p["lhOn"] > 0:
         q["lhOn"] = 0.0
         q["lhFree"] = OFF_HAND_REST
-        q["elbowL"] = (-0.9, -0.3, -0.6)
+        q["elbowL"] = OFF_HAND_ELBOW
         # That is the ready stance. The default player holds the racket upright
         # under his chin; on Max, whose head is bigger and lower, upright covers
         # his face. So he holds it in front of his belly, pointing forward and
@@ -239,7 +239,11 @@ def to_max(p):
 # for the arm's own thickness. An arm passing through it is inside his body.
 TORSO_A = 0.21
 TORSO_B = 0.17
-OFF_HAND_REST = (-0.25, 0.16, 0.9)
+# Where his free left hand rests in the ready stance: hanging relaxed, just
+# in front of his left thigh, elbow slightly bent and pointing back. (A hand
+# on the hip, elbow out, looked broken on his short arm.)
+OFF_HAND_REST = (-0.25, 0.15, 0.8)
+OFF_HAND_ELBOW = (-0.25, -1.0, -0.3)
 
 
 def clear_of_torso(target, side):
