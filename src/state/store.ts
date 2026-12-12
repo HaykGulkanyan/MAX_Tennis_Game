@@ -38,8 +38,17 @@ export type UiScreen =
   | 'playing'
   | 'match-over';
 
+/**
+ * The pages of the main menu, which is a small site of its own. They switch in
+ * place rather than through the address bar: the page URL doubles as the
+ * invite link (?r=CODE), so it is kept clean.
+ */
+export type MenuPage = 'home' | 'play' | 'players' | 'venues' | 'guide';
+
 export type StoreState = {
   screen: UiScreen;
+  /** Which page of the main menu is showing. */
+  menuPage: MenuPage;
   mode: GameMode;
   difficulty: Difficulty;
   /** View preference, local to this client only. */
@@ -89,6 +98,7 @@ export type StoreState = {
   vote: VoteState;
 
   setScreen: (screen: UiScreen) => void;
+  setMenuPage: (menuPage: MenuPage) => void;
   setMode: (mode: GameMode) => void;
   setDifficulty: (difficulty: Difficulty) => void;
   setCameraMode: (cameraMode: CameraMode) => void;
@@ -178,6 +188,7 @@ function loadUmpireVoice(): boolean {
 
 const initial = {
   screen: 'menu' as UiScreen,
+  menuPage: 'home' as MenuPage,
   mode: 'menu' as GameMode,
   difficulty: 'medium' as Difficulty,
   cameraMode: 'broadcast' as CameraMode,
@@ -208,6 +219,7 @@ export const useStore = create<StoreState>((set) => ({
   ...initial,
 
   setScreen: (screen) => set({ screen }),
+  setMenuPage: (menuPage) => set({ menuPage }),
   setMode: (mode) => set({ mode }),
   setDifficulty: (difficulty) => set({ difficulty }),
   setCameraMode: (cameraMode) => set({ cameraMode }),
