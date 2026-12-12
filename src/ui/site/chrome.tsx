@@ -111,7 +111,8 @@ export function SiteNav(props: { page: MenuPage; actions: SiteActions }): React.
               {(name || 'P').charAt(0).toUpperCase()}
             </span>
           )}
-          <span>{name || 'Player'}</span>
+          {/* Who you play as: the character's name, or yours for your own player. */}
+          <span>{face ? face.name : name || 'Player'}</span>
         </button>
       </nav>
     </header>
