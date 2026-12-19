@@ -20,7 +20,7 @@ import { Court } from './Court';
 import { AimMarker, Ball, BallShadow, Player } from './Actors';
 import { drivePlayer, type PlayerDrive } from './PlayerModel';
 import { Engine } from '../game/engine';
-import { clampAim } from '../game/simulation';
+import { legalAim } from '../game/simulation';
 import type { InputController } from '../game/input';
 import { PHYSICS } from '../game/constants';
 import { useStore } from '../state/store';
@@ -159,6 +159,8 @@ export function GameScene({ engine, input, side }: Props) {
 
   const profiles = useStore((s) => s.profiles);
   const syncMatch = useStore((s) => s.syncMatch);
+  const syncDetail = useStore((s) => s.syncDetail);
+  const setShot = useStore((s) => s.setShot);
   /*
    * Subscribing here re-renders the scene when the player switches camera,
    * which is exactly once per switch rather than per frame, so it is cheap.
@@ -338,7 +340,7 @@ export function GameScene({ engine, input, side }: Props) {
        */
       const raw =
         engine.role === 'spectator' ? snapshot.players[side].aim : input.getAim();
-      const target = clampAim(raw.x, raw.z, side);
+      const target = legalAim(snapshot, side, raw.x, raw.z);
       aim.current.position.set(target.x, 0.02, target.z);
       // Grow the ring with charge, so power reads right where you are looking.
       const charge = engine.role === 'spectator' ? 0 : input.getCharge();
@@ -445,6 +447,19 @@ export function GameScene({ engine, input, side }: Props) {
         server: snapshot.match.server,
         winner: snapshot.match.winner,
       });
+      const m = snapshot.match;
+      const round = (v: number) => Math.round((v ?? 1) * 20) / 20;
+      syncDetail({
+        sets: m.sets ?? [0, 0],
+        setScores: m.setScores ?? [],
+        tiebreak: !!m.tiebreak,
+        serveNumber: m.serveNumber === 2 ? 2 : 1,
+        stamina: [round(snapshot.players[0].stamina), round(snapshot.players[1].stamina)],
+        stats: snapshot.stats,
+        surface: snapshot.config?.surface ?? 'hard',
+        setsToWin: snapshot.config?.format.setsToWin ?? 1,
+      });
+      if (engine.role !== 'spectator') setShot(input.getShot());
     }
   });
 

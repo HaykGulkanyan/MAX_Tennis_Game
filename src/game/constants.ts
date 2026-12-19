@@ -134,6 +134,8 @@ export const MATCH = {
   gamesToWin: 3,
   /** Seconds between a point ending and the next serve. */
   pointResetDelay: 1.6,
+  /** Seconds between a fault (or a let) and the serve that replaces it. */
+  replayDelay: 0.9,
 } as const;
 
 export const NET = {
@@ -141,6 +143,11 @@ export const NET = {
   height: COURT.netHeight,
   /** How much horizontal speed survives clipping the net cord. */
   clipDamping: 0.25,
+  /**
+   * A ball crossing within this many metres below the top of the tape clips
+   * the cord and dribbles over instead of being stopped.
+   */
+  cordBand: 0.07,
 } as const;
 
 /** Fixed simulation step, in seconds. The host advances physics on this clock. */

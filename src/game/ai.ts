@@ -34,7 +34,40 @@
  */
 
 import { COURT, PHYSICS, PLAYER, TICK } from './constants';
+import { bounceFor, gravityFor, SPIN_AFTER_BOUNCE } from './ballPhysics';
+import { IDEAL_CONTACT, serviceBoxHalf } from './simulation';
+import type { ShotType } from './rules';
 import type { Difficulty, GameSnapshot, PlayerInput, PlayerSide } from './types';
+
+/**
+ * How an AI likes to play. Difficulty decides how WELL it plays; style decides
+ * HOW: what it aims for, how hard it swings and which shots it picks.
+ */
+export const AI_STYLES = ['all-round', 'power', 'defender', 'strategist', 'serve-volley'] as const;
+export type AiStyle = (typeof AI_STYLES)[number];
+
+type StyleTuning = {
+  /** Multiplies the chance of charging a shot. */
+  chargeBias: number;
+  /** Added to aim aggression (how close to the lines it goes). */
+  aggressionBias: number;
+  /** Chance per shot of picking something other than topspin. */
+  variety: number;
+  /** Relative weights of the non-topspin shots. */
+  mix: Partial<Record<ShotType, number>>;
+  /** Chance of following its serve to the net. */
+  netRush: number;
+  /** Chance of going for a big flat first serve. */
+  bigServe: number;
+};
+
+const STYLE_TUNING: Record<AiStyle, StyleTuning> = {
+  'all-round': { chargeBias: 1, aggressionBias: 0, variety: 0.22, mix: { slice: 2, flat: 2, lob: 1, drop: 1 }, netRush: 0.05, bigServe: 0.5 },
+  power: { chargeBias: 1.5, aggressionBias: 0.1, variety: 0.25, mix: { flat: 5, slice: 1 }, netRush: 0.05, bigServe: 0.85 },
+  defender: { chargeBias: 0.55, aggressionBias: -0.15, variety: 0.3, mix: { slice: 3, lob: 3 }, netRush: 0, bigServe: 0.25 },
+  strategist: { chargeBias: 0.9, aggressionBias: 0.05, variety: 0.45, mix: { slice: 2, drop: 3, lob: 2, flat: 1 }, netRush: 0.1, bigServe: 0.5 },
+  'serve-volley': { chargeBias: 1.2, aggressionBias: 0.05, variety: 0.2, mix: { slice: 3, flat: 2 }, netRush: 0.75, bigServe: 0.8 },
+};
 
 /**
  * mulberry32: tiny, fast, good enough statistically for jitter and coin flips.
@@ -89,13 +122,19 @@ type Tuning = {
    * target early means a bad read actually costs the point.
    */
   commitWindow: number;
+  /**
+   * How precisely this AI times a deliberate groundstroke: the spread, in
+   * metres, of the contact distance it clicks at. Negative = never clicks and
+   * relies on the auto-swing.
+   */
+  timingSpread: number;
 };
 
 const TUNING: Record<Difficulty, Tuning> = {
   easy: {
-    reactionDelay: 0.62,
-    retargetInterval: 0.55,
-    predictionError: 2.6,
+    reactionDelay: 0.5,
+    retargetInterval: 0.45,
+    predictionError: 1.9,
     aimAggression: 0.15,
     chargeChance: 0.06,
     chargeMax: 0.3,
@@ -103,18 +142,20 @@ const TUNING: Record<Difficulty, Tuning> = {
     outMargin: 1.4,
     lazyRecoveryChance: 0.45,
     commitWindow: 0.75,
+    timingSpread: -1,
   },
   medium: {
     reactionDelay: 0.3,
     retargetInterval: 0.25,
     predictionError: 1.55,
-    aimAggression: 0.55,
-    chargeChance: 0.35,
-    chargeMax: 0.7,
-    aimJitter: 0.7,
+    aimAggression: 0.72,
+    chargeChance: 0.5,
+    chargeMax: 0.75,
+    aimJitter: 0.95,
     outMargin: 0.5,
     lazyRecoveryChance: 0.18,
     commitWindow: 0.42,
+    timingSpread: 0.45,
   },
   hard: {
     reactionDelay: 0.07,
@@ -127,6 +168,7 @@ const TUNING: Record<Difficulty, Tuning> = {
     outMargin: 0.12,
     lazyRecoveryChance: 0.05,
     commitWindow: 0.12,
+    timingSpread: 0.14,
   },
 };
 
@@ -146,8 +188,8 @@ const finite = (value: number, fallback: number): number =>
  * `targetY`, or null when it never gets there. Positive root of
  * y + vy*t + 0.5*g*t^2 = targetY.
  */
-function timeToHeight(y: number, vy: number, targetY: number): number | null {
-  const a = 0.5 * PHYSICS.gravity;
+function timeToHeight(y: number, vy: number, targetY: number, gravity: number = PHYSICS.gravity): number | null {
+  const a = 0.5 * gravity;
   const c = y - targetY;
   const discriminant = vy * vy - 4 * a * c;
   if (discriminant < 0) return null;
@@ -196,7 +238,7 @@ type Intercept = {
  * way down and then kicks away. So we solve the bounce, then follow the ball
  * back down through comfortable racket height and meet it there.
  */
-function predictIntercept(snapshot: GameSnapshot): Intercept | null {
+function predictIntercept(snapshot: GameSnapshot, side: PlayerSide): Intercept | null {
   const ball = snapshot.ball;
   const ground = PHYSICS.ballRadius;
 
@@ -206,43 +248,62 @@ function predictIntercept(snapshot: GameSnapshot): Intercept | null {
   let vx = ball.velocity.x;
   let vy = ball.velocity.y;
   let vz = ball.velocity.z;
+  let spin = ball.spin ?? 0;
+  const surface = snapshot.config?.surface ?? 'hard';
   let elapsed = 0;
 
   // If the ball has not bounced yet, fly it to the ground and bounce it. Two
   // bounces is the most that can ever matter: a second one ends the point.
   let landing: { x: number; z: number } | null = null;
-  const bouncesLeft = ball.bouncesSinceHit >= 1 ? 0 : 1;
-  for (let bounce = 0; bounce < bouncesLeft; bounce++) {
-    const t = timeToHeight(y, vy, ground);
+  if (ball.bouncesSinceHit < 1) {
+    const g = gravityFor(spin);
+    const t = timeToHeight(y, vy, ground, g);
     if (t === null) return null;
 
     x += dragDistance(vx, t);
     z += dragDistance(vz, t);
     landing = { x, z };
-    vx = dragVelocity(vx, t) * PHYSICS.bounceFriction;
-    vz = dragVelocity(vz, t) * PHYSICS.bounceFriction;
-    vy = Math.abs(vy + PHYSICS.gravity * t) * PHYSICS.bounceRestitution;
+    const bounce = bounceFor(surface, spin);
+    vx = dragVelocity(vx, t) * bounce.friction;
+    vz = dragVelocity(vz, t) * bounce.friction;
+    vy = Math.abs(vy + g * t) * bounce.restitution;
+    spin *= SPIN_AFTER_BOUNCE;
     y = ground;
     elapsed += t;
   }
 
-  // Now find the moment the ball comes back down to a comfortable hitting
-  // height. Aiming at that point rather than the bounce means the AI is already
-  // planted when the auto-swing window opens.
-  const strikeHeight = Math.min(PLAYER.autoSwingHeight * 0.75, 1.1);
-  let strikeTime = timeToHeight(y, vy, strikeHeight);
-  if (strikeTime === null || strikeTime < 0) {
-    // Ball is already below racket height (a low skidding shot): meet it where
-    // it next touches down instead.
-    strikeTime = timeToHeight(y, vy, ground) ?? 0;
+  /*
+   * Search the arc after the bounce for the best place to meet it. Surfaces
+   * make a single rule fail: on clay the ball kicks high and comes down
+   * metres behind the baseline, on grass it may never rise to racket height at
+   * all. So sample the flight up to the second bounce and score each point:
+   * near waist height is best, and so is staying close to the baseline
+   * (retreating far behind it gives the opponent the whole court).
+   */
+  const g = gravityFor(spin);
+  const step = 0.02;
+  const baseline = COURT.halfLength;
+  let best: { x: number; z: number; t: number; score: number } | null = null;
+  let peak: { x: number; z: number; t: number; y: number } = { x, z, t: 0, y };
+  for (let t = step; t < 2.5; t += step) {
+    const py = y + vy * t + 0.5 * g * t * t;
+    if (py < ground) break; // second bounce: too late
+    const px = x + dragDistance(vx, t);
+    const pz = z + dragDistance(vz, t);
+    if (py > peak.y) peak = { x: px, z: pz, t, y: py };
+    if (py > PLAYER.autoSwingHeight || py < 0.3) continue;
+    const depth = defendDir(side) * pz;
+    const tooDeep = Math.max(0, depth - (baseline - 0.3));
+    const score = Math.abs(py - 1.0) + 0.55 * tooDeep;
+    if (best === null || score < best.score) best = { x: px, z: pz, t, score };
   }
+  const pick = best ?? peak;
+  const fx = pick.x;
+  const fz = pick.z;
+  const time = elapsed + pick.t;
 
-  x += dragDistance(vx, strikeTime);
-  z += dragDistance(vz, strikeTime);
-  elapsed += strikeTime;
-
-  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(elapsed)) return null;
-  return { x, z, time: elapsed, landing };
+  if (!Number.isFinite(fx) || !Number.isFinite(fz) || !Number.isFinite(time)) return null;
+  return { x: fx, z: fz, time, landing };
 }
 
 /** Standing spot when there is nothing to chase: centred, just off the baseline. */
@@ -270,19 +331,27 @@ function ballIsIncoming(snapshot: GameSnapshot, side: PlayerSide): boolean {
 export function createAi(
   difficulty: Difficulty,
   side: PlayerSide,
+  style: AiStyle = 'all-round',
 ): {
   (snapshot: GameSnapshot, side: PlayerSide): PlayerInput;
   reset(): void;
 } {
-  const tuning = TUNING[difficulty];
+  const base = TUNING[difficulty];
+  const styleTuning = STYLE_TUNING[style] ?? STYLE_TUNING['all-round'];
+  const tuning: Tuning = {
+    ...base,
+    chargeChance: Math.min(0.95, base.chargeChance * styleTuning.chargeBias),
+    aimAggression: clamp(base.aimAggression + styleTuning.aggressionBias, 0, 1),
+  };
 
   // Seed from the difficulty and side so two AIs of the same difficulty do not
   // roll identical shots in lockstep, while each stays reproducible run to run.
   // `difficulty.length` alone is a poor mixer ("easy" and "hard" are both 4),
   // so hash the characters.
   let difficultyHash = 0x811c9dc5;
-  for (let i = 0; i < difficulty.length; i++) {
-    difficultyHash = Math.imul(difficultyHash ^ difficulty.charCodeAt(i), 0x01000193);
+  const seedText = difficulty + style;
+  for (let i = 0; i < seedText.length; i++) {
+    difficultyHash = Math.imul(difficultyHash ^ seedText.charCodeAt(i), 0x01000193);
   }
   const seedBase = (0x9e3779b9 ^ Math.imul(side + 1, 0x85ebca6b) ^ difficultyHash) >>> 0;
   let random = mulberry32(seedBase);
@@ -309,6 +378,12 @@ export function createAi(
   let lazyThisShot = false;
   /** Set once the ball is too close to keep adjusting; cleared on the next shot. */
   let committed = false;
+  /** The shot planned for the coming contact. */
+  let plannedShot: ShotType = 'topspin';
+  /** Following this point's serve to the net. */
+  let rushing = false;
+  /** Contact distance at which to click for the coming groundstroke. */
+  let plannedContact = -1;
 
   function resetState(controlled: PlayerSide): void {
     const ready = readyPosition(controlled);
@@ -324,9 +399,36 @@ export function createAi(
     serveArmed = false;
     lazyThisShot = false;
     committed = false;
+    plannedShot = 'topspin';
+    rushing = false;
   }
 
   resetState(side);
+
+  /** Pick the shot type for the coming reply from the style's mix. */
+  function chooseShot(snapshot: GameSnapshot, controlled: PlayerSide): void {
+    plannedShot = 'topspin';
+    const opponent = snapshot.players[controlled === 0 ? 1 : 0];
+    const opponentDepth = defendDir(controlled === 0 ? 1 : 0) * finite(opponent?.position.z ?? 0, COURT.halfLength);
+    // A player camped at the net is begging to be lobbed.
+    if (opponentDepth < COURT.serviceLine + 0.5 && random() < 0.35 + 0.3 * (styleTuning.mix.lob ?? 0) / 3) {
+      plannedShot = 'lob';
+      return;
+    }
+    if (random() >= styleTuning.variety) return;
+    const options = Object.entries(styleTuning.mix) as [ShotType, number][];
+    // Drop shots only make sense against a player far behind the baseline.
+    const usable = options.filter(([shot]) => shot !== 'drop' || opponentDepth > COURT.halfLength - 0.5);
+    const total = usable.reduce((sum, [, w]) => sum + w, 0);
+    let roll = random() * total;
+    for (const [shot, weight] of usable) {
+      roll -= weight;
+      if (roll <= 0) {
+        plannedShot = shot;
+        break;
+      }
+    }
+  }
 
   /**
    * Pick a target in the opponent's half, biased away from where they are
@@ -348,7 +450,7 @@ export function createAi(
     // Kept inside the sideline for the same reason as the depth below: a ball
     // landing on the line bounces on out of the playfield and is scored against
     // the striker. "Corner" here means the corner of the safe zone.
-    const corner = (COURT.halfWidth - 1.1) * away;
+    const corner = (COURT.halfWidth - 0.75) * away;
     // Interpolate between the middle and the corner by aggression: easy plays
     // safe through the centre, hard goes for the line.
     const base = corner * tuning.aimAggression;
@@ -367,14 +469,16 @@ export function createAi(
     const safeDepth = COURT.halfLength - 1.9 - 2.2 * plannedCharge;
     const short = COURT.serviceLine + 0.6;
     const goShort = random() < 0.18 * tuning.aimAggression;
-    const depth = goShort ? short : safeDepth - random() * 1.6;
+    let depth = goShort ? short : safeDepth - random() * 1.6;
+    if (plannedShot === 'lob') depth = COURT.halfLength - 2.2 - random();
+    if (plannedShot === 'drop') depth = 1.9 + random() * 1.2;
 
     aimZ = attackDir(controlled) * depth;
   }
 
   /** Refresh the standing target from a fresh ballistic solve. */
   function retarget(snapshot: GameSnapshot, controlled: PlayerSide): void {
-    const intercept = predictIntercept(snapshot);
+    const intercept = predictIntercept(snapshot, controlled);
     const ready = readyPosition(controlled);
 
     if (!intercept) {
@@ -472,6 +576,7 @@ export function createAi(
     if (match.phase === 'point-over' || match.phase === 'match-over') {
       lastSeenHitter = null;
       serveArmed = false;
+      rushing = false;
       targetX = ready.x;
       targetZ = ready.z;
       return {
@@ -491,10 +596,11 @@ export function createAi(
       sinceRetarget = Number.POSITIVE_INFINITY;
 
       if (match.server !== controlled) {
-        // Receiving: wait on the baseline, shaded to cover the wider angle.
+        // Receiving: wait behind the baseline, shaded toward the service box
+        // the serve has to land in.
         serveArmed = false;
-        targetX = ready.x;
-        targetZ = ready.z;
+        targetX = serviceBoxHalf(snapshot) * 1.6;
+        targetZ = defendDir(controlled) * (COURT.halfLength - 0.4);
         return {
           seq,
           ...moveToward(self.position.x, self.position.z, targetX, targetZ),
@@ -510,11 +616,7 @@ export function createAi(
       // very input that carries `shoot`, and holding position avoids serving
       // while drifting sideways.
       if (!serveArmed) {
-        chooseAim(snapshot, controlled);
-        // A serve must land in the opponent's court; bias it deep and keep it
-        // inside the lines with room to spare, since a fault is a free point.
-        aimX = clamp(aimX * 0.8, -COURT.halfWidth + 0.8, COURT.halfWidth - 0.8);
-        aimZ = attackDir(controlled) * (COURT.serviceLine + 1.2 + random() * 2.0);
+        chooseServe(snapshot, controlled);
         serveArmed = true;
         return {
           seq,
@@ -524,10 +626,12 @@ export function createAi(
           aimZ,
           shoot: false,
           charge: plannedCharge,
+          shot: plannedShot,
         };
       }
 
       serveArmed = false;
+      rushing = random() < styleTuning.netRush;
       return {
         seq,
         moveX: 0,
@@ -536,6 +640,7 @@ export function createAi(
         aimZ,
         shoot: true,
         charge: plannedCharge,
+        shot: plannedShot,
       };
     }
 
@@ -549,7 +654,10 @@ export function createAi(
       if (ball.lastHitBy !== null && ball.lastHitBy !== controlled) {
         sinceShot = 0;
         sinceRetarget = Number.POSITIVE_INFINITY;
+        chooseShot(snapshot, controlled);
         chooseAim(snapshot, controlled);
+        plannedContact =
+          tuning.timingSpread < 0 ? -1 : IDEAL_CONTACT + 0.15 + (random() * 2 - 1) * tuning.timingSpread;
         // Decide up front whether this reply gets a proper recovery, so the
         // choice holds for the whole shot instead of flickering per tick.
         lazyThisShot = random() < tuning.lazyRecoveryChance;
@@ -564,7 +672,11 @@ export function createAi(
       // of the likely replies rather than admiring the shot. A lazy recovery
       // skips the split back to centre, which is what leaves a weak AI wrong
       // footed by a decent reply.
-      if (!lazyThisShot) {
+      if (rushing && ball.rallyHits <= 2) {
+        // Serve-and-volley: close in behind the serve.
+        targetX = clamp(finite(ball.position.x, 0) * 0.4, -2, 2);
+        targetZ = defendDir(controlled) * (COURT.serviceLine - 1.2);
+      } else if (!lazyThisShot) {
         targetX = ready.x;
         targetZ = ready.z;
       }
@@ -588,9 +700,22 @@ export function createAi(
     // never does this because `chargeChance` keeps `plannedCharge` at zero.
     const wantsVolley =
       incoming &&
-      plannedCharge > 0 &&
+      (plannedCharge > 0 || rushing) &&
       ball.bouncesSinceHit === 0 &&
       self.swingCooldown <= 0 &&
+      withinReach(self.position.x, self.position.z, ball.position, controlled);
+
+    // A deliberate groundstroke, clicked when the ball reaches the distance
+    // this AI's timing picked. A poor timer clicks early (at a stretch) or
+    // leaves it to the auto-swing.
+    const distance = Math.hypot(ball.position.x - self.position.x, ball.position.z - self.position.z);
+    const wantsStrike =
+      incoming &&
+      plannedContact > 0 &&
+      ball.bouncesSinceHit >= 1 &&
+      ball.position.y <= PLAYER.autoSwingHeight &&
+      self.swingCooldown <= 0 &&
+      distance <= plannedContact &&
       withinReach(self.position.x, self.position.z, ball.position, controlled);
 
     return {
@@ -599,9 +724,44 @@ export function createAi(
       moveZ: move.moveZ,
       aimX: finite(aimX, 0),
       aimZ: finite(aimZ, attackDir(controlled) * COURT.serviceLine),
-      shoot: wantsVolley,
+      shoot: wantsVolley || wantsStrike,
       charge: clamp(finite(plannedCharge, 0), 0, 1),
+      shot: plannedShot,
     };
+  }
+
+  /**
+   * Plan a serve. The box is fixed by the rules; difficulty decides how close
+   * to its lines the AI dares aim, style how often it goes for a big first
+   * serve. Second serves are always safe kicks, since a double fault is a gift.
+   */
+  function chooseServe(snapshot: GameSnapshot, controlled: PlayerSide): void {
+    const boxHalf = serviceBoxHalf(snapshot);
+    const second = snapshot.match.serveNumber === 2;
+    const dir = attackDir(controlled);
+    if (boxHalf === 0) {
+      // No serve rules: anywhere deep in the court.
+      chooseAim(snapshot, controlled);
+      aimX = clamp(aimX * 0.8, -COURT.halfWidth + 0.8, COURT.halfWidth - 0.8);
+      aimZ = dir * (COURT.serviceLine + 1.2 + random() * 2.0);
+      plannedShot = 'topspin';
+      return;
+    }
+    const margin = second ? 1.1 : 1.1 - 0.7 * tuning.aimAggression;
+    const wide = random() < 0.5;
+    const along = wide ? COURT.halfWidth - margin : 0.3 + margin;
+    aimX = boxHalf * clamp(along + (random() * 2 - 1) * 0.3, 0.6, COURT.halfWidth - 0.5);
+    aimZ = dir * clamp(COURT.serviceLine - margin * 0.9 - random() * 0.6, 3, COURT.serviceLine - 0.4);
+    if (second) {
+      plannedShot = 'topspin';
+      plannedCharge = 0.25 * tuning.chargeMax;
+    } else if (random() < styleTuning.bigServe * (0.4 + tuning.aimAggression)) {
+      plannedShot = 'flat';
+      plannedCharge = tuning.chargeMax * (0.55 + 0.45 * random());
+    } else {
+      plannedShot = random() < 0.5 ? 'slice' : 'topspin';
+      plannedCharge = tuning.chargeMax * (0.3 + 0.4 * random());
+    }
   }
 
   controller.reset = (): void => {

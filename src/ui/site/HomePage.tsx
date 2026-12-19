@@ -12,7 +12,7 @@ import type { SiteActions } from './chrome';
 import { ROSTER, SURFACE_COLOR, VENUE_IMAGE, isPlayable, rosterEntry } from './roster';
 
 const MODES = [
-  { num: '01', title: 'vs Computer', text: 'Easy, Medium or Hard. First to 3 games takes the match.', tone: 'lime' },
+  { num: '01', title: 'vs Computer', text: 'Easy, Medium or Hard. Real sets, tie-breaks and serves.', tone: 'lime' },
   { num: '02', title: 'Play a friend', text: 'Open a room and send the link, or join one from the lobby.', tone: 'blue' },
   { num: '03', title: 'Practice', text: 'No score, no pressure. Groove your aim and your timing.', tone: 'orange' },
 ] as const;

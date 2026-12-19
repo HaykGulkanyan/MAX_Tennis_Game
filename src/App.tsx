@@ -36,7 +36,20 @@ import {
   startCrowdMurmur,
   stopCrowdMurmur,
 } from './audio/sfx';
-import { announceGame, announceMatch, announcePoint, hushUmpire, setUmpireVoice } from './audio/umpire';
+import {
+  announceFault,
+  announceGame,
+  announceLet,
+  announceMatch,
+  announcePoint,
+  announceSet,
+  hushUmpire,
+  setUmpireVoice,
+} from './audio/umpire';
+import type { CallReason } from './audio/umpire';
+import { defaultConfig, FORMATS, VENUE_SURFACE } from './game/rules';
+import type { MatchConfig } from './game/rules';
+import { PERFECT_QUALITY } from './game/simulation';
 import { cheer, resetCrowd } from './scene/crowdMood';
 import { COMPUTER_AVATAR, WALL_AVATAR, sanitizeProfile } from './game/avatar';
 import { isVenue, settleVote } from './game/venues';
@@ -82,7 +95,20 @@ const CALLOUTS: Record<string, string> = {
   net: 'NET!',
   'double-bounce': 'POINT!',
   winner: 'WINNER!',
+  fault: 'FAULT',
+  'double-fault': 'DOUBLE FAULT',
+  let: 'LET',
+  perfect: 'PERFECT!',
 };
+
+/**
+ * The rules for a quick match or a hosted room: the chosen format, on the
+ * venue's surface. Attributes stay equal, so online play is always fair.
+ */
+function quickMatchConfig(): MatchConfig {
+  const { format, venue } = useStore.getState();
+  return defaultConfig({ format: { ...FORMATS[format].format }, surface: VENUE_SURFACE[venue] });
+}
 
 export default function App() {
   const screen = useStore((s) => s.screen);
@@ -250,7 +276,7 @@ export default function App() {
    * "Net!". Set by those events and cleared by the next hit, because the call
    * only belongs to the point it ended.
    */
-  const pointReason = useRef<'out' | 'net' | null>(null);
+  const pointReason = useRef<CallReason>(null);
 
   const handleEvents = useCallback(
     (events: GameEvent[]) => {
@@ -263,6 +289,7 @@ export default function App() {
       // with 'match-over' too. The umpire makes one call per point: the match,
       // else the game, else the score in the game.
       const matchEnds = events.some((e) => e.type === 'match-over');
+      const setEnds = events.some((e) => e.type === 'set');
       const gameEnds = events.some((e) => e.type === 'game');
       const setScore = useStore.getState().setScore;
       for (const event of events) {
@@ -272,9 +299,32 @@ export default function App() {
             // Our own hit spends the charge, so holding right click all match
             // cannot power every shot. On a guest this arrives one network
             // delay after the hit, well before the next ball comes back.
-            if (event.side === mySide) inputRef.current?.spendCharge();
+            if (event.side === mySide) {
+              inputRef.current?.spendCharge();
+              // Reward a perfectly timed strike where you can see it.
+              if (event.shot !== 'serve' && (event.quality ?? 0) >= PERFECT_QUALITY) {
+                showCallout(CALLOUTS.perfect);
+              }
+            }
             pointReason.current = null;
             break;
+          case 'fault':
+            if (event.second) {
+              showCallout(CALLOUTS['double-fault']);
+              pointReason.current = 'double-fault';
+            } else {
+              showCallout(CALLOUTS.fault);
+              announceFault();
+              pointReason.current = null;
+            }
+            break;
+          case 'let': {
+            showCallout(CALLOUTS.let);
+            const second = engineRef.current?.snapshot.match.serveNumber === 2;
+            announceLet(second);
+            pointReason.current = null;
+            break;
+          }
           case 'bounce':
             playBounce();
             break;
@@ -293,17 +343,27 @@ export default function App() {
               setScore(event.scores);
               cheer(1);
               playCrowdCheer(1);
-              announcePoint(event.scores, event.server, names, pointReason.current);
+              announcePoint(event.scores, event.server, names, pointReason.current, !!event.tiebreak);
               pointReason.current = null;
             }
             break;
           case 'game':
             // The board shows the new games score and a fresh game at once.
             setScore([0, 0], event.games);
-            if (!matchEnds) {
+            if (!matchEnds && !setEnds) {
               cheer(1.2);
               playCrowdCheer(1.2);
               announceGame(event.winner, event.games, names, pointReason.current);
+            }
+            pointReason.current = null;
+            break;
+          case 'set':
+            // A new set starts at love-all in games.
+            setScore([0, 0], [0, 0]);
+            if (!matchEnds) {
+              cheer(1.4);
+              playCrowdCheer(1.4);
+              announceSet(event.winner, event.sets[0] + event.sets[1], event.setScore, names, pointReason.current);
             }
             pointReason.current = null;
             break;
@@ -354,6 +414,7 @@ export default function App() {
       opponentInput?: (snapshot: GameSnapshot, side: PlayerSide) => PlayerInput,
       onSnapshot?: (snapshot: GameSnapshot) => void,
       onLocalInput?: (input: PlayerInput) => void,
+      config?: MatchConfig,
     ) => {
       // Replace any controller from a previous match, so an old one cannot
       // keep consuming clicks in the background.
@@ -375,6 +436,7 @@ export default function App() {
         },
         onSnapshot,
         onLocalInput,
+        config,
       });
       engineRef.current = engine;
       setSceneKey((k) => k + 1);
@@ -393,7 +455,7 @@ export default function App() {
       { ...profile, name: profile.name || 'You' },
       { name: 'Computer', color: '#e8503a', avatar: COMPUTER_AVATAR },
     ]);
-    buildEngine('authority', 0, (snapshot, s) => ai(snapshot, s));
+    buildEngine('authority', 0, (snapshot, s) => ai(snapshot, s), undefined, undefined, quickMatchConfig());
     setMode('ai');
     setScreen('playing');
   }, [buildEngine, difficulty, profile, setMode, setProfiles, setScreen, setSide]);
@@ -412,7 +474,13 @@ export default function App() {
     // It must still "serve" though. The serve rotates to whoever lost the last
     // point, so once the wall takes a point the serve passes to a side that
     // never clicks, and without this the match would sit in `serving` forever.
-    buildEngine('authority', 0, () => ({ ...EMPTY_INPUT, shoot: true }));
+    // No faults or scoring sets in practice: just endless rallying on the
+    // venue's surface.
+    const practice = defaultConfig({
+      format: { ...FORMATS.classic.format, serveRules: false, gamesPerSet: 6, winByTwo: true, tiebreak: false },
+      surface: VENUE_SURFACE[useStore.getState().venue],
+    });
+    buildEngine('authority', 0, () => ({ ...EMPTY_INPUT, shoot: true }), undefined, undefined, practice);
     setMode('practice');
     setScreen('playing');
   }, [buildEngine, profile, setMode, setProfiles, setScreen, setSide]);
@@ -433,11 +501,18 @@ export default function App() {
    */
   const launchHostedMatch = useCallback(() => {
     if (engineRef.current && useStore.getState().mode === 'host') {
-      engineRef.current.restart();
+      engineRef.current.restart(quickMatchConfig());
     } else {
-      buildEngine('authority', 0, undefined, (snapshot) => {
-        hostRef.current?.broadcast({ kind: 'snapshot', snapshot });
-      });
+      buildEngine(
+        'authority',
+        0,
+        undefined,
+        (snapshot) => {
+          hostRef.current?.broadcast({ kind: 'snapshot', snapshot });
+        },
+        undefined,
+        quickMatchConfig(),
+      );
     }
     // The host does not ping: `peer.ts` answers the guest's pings inline, and
     // the guest reports the measured round trip back in its input stream.

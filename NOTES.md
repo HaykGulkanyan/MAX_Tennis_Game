@@ -138,6 +138,52 @@ simulation checks, not by a human hitting a ball. What remains:
    but code-splitting the menu from the scene would speed first load.
 5. Push to GitHub and enable Pages (Settings > Pages > source "GitHub Actions").
 
+## Phase 1 of the career transformation: real tennis rules
+
+The game is being turned into a story/career game in phases (see the project
+brief). Phase 1 made the tennis itself deep enough to carry that. The old
+"lean on purpose" spec (no faults, no shot types, no stamina) is superseded.
+
+New and changed modules:
+
+- `src/game/rules.ts` — surfaces, match formats, attributes, shot types, and
+  `MatchConfig`, which travels in `GameSnapshot.config` so a guest plays by the
+  host's rules. Everything from the network goes through `sanitize*`.
+- `src/game/ballPhysics.ts` — spin and surface effects on flight and bounce,
+  shared by the simulation and the AI so their models cannot drift apart.
+- `src/game/simulation.ts` — service boxes, faults, double faults, lets (net
+  cord), sets and tie-breaks, shot types, timing quality, shot error, stamina,
+  attributes and match stats.
+- `src/game/ai.ts` — serves into the correct box (safe second serves), picks
+  shot types, times deliberate clicks, and has play styles (`AiStyle`) on top
+  of difficulty. Its intercept now searches the post-bounce arc.
+- `test/match.check.ts` — whole AI-vs-AI matches on every surface and format.
+  The brief's "the scoring can never get stuck" lives here.
+
+Lessons worth keeping (each one cost a debugging round):
+
+- **Shot error is what ends rallies.** Points here end only when someone misses
+  or cannot reach the ball. With the AI's new intercept search it reaches
+  everything, so without enough error two AIs rallied for 30+ shots. Error
+  (`SHOT_ERROR` in simulation.ts) scales with timing quality, pace of the
+  incoming ball, hitting on the run, stamina and attributes. Tune it with
+  `npm run check:match`, which prints shots per point per surface.
+- **The auto-swing must not fire at the edge of reach.** It used to fire on
+  the first tick the ball was reachable, which is full stretch: a poor contact,
+  and it left no window for a better-timed click. It now waits for the ball's
+  closest approach (or `IDEAL_CONTACT`), so a click before that always wins.
+- **A ball that bounces in and leaves the playfield is a winner.** It used to be
+  scored against the striker, however good the shot.
+- **Randomness lives in `snapshot.rng`**, never `Math.random`, or check 24
+  (determinism, which guest prediction depends on) breaks.
+- **Which side is "right".** Side 0 faces +Z and its right hand is world -X;
+  side 1's is +X (`rightDir`). The broadcast camera sits off to +X for both
+  sides, so a screenshot can look mirrored when it is not; project points
+  through the real camera before deciding something is backwards.
+
+Online matches always use equal attributes. Quick matches use the format picked
+on the Play page and the venue's surface.
+
 ## Player model
 
 The players are a rigged, animated glTF model, `public/models/player.glb`,

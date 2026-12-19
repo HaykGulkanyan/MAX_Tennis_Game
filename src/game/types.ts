@@ -9,6 +9,7 @@
 
 import type { Avatar } from './avatar';
 import type { Venue } from './venues';
+import type { MatchConfig, ShotType } from './rules';
 
 export type Vec3 = { x: number; y: number; z: number };
 
@@ -47,6 +48,11 @@ export type PlayerInput = {
   shoot: boolean;
   /** Right mouse held: charge power. 0..1, already normalised by the client. */
   charge: number;
+  /**
+   * Which shot to play on the next contact (held modifier keys). Optional so
+   * older senders still work; anything missing or unknown plays topspin.
+   */
+  shot?: ShotType;
 };
 
 export const EMPTY_INPUT: PlayerInput = {
@@ -57,6 +63,7 @@ export const EMPTY_INPUT: PlayerInput = {
   aimZ: 0,
   shoot: false,
   charge: 0,
+  shot: 'topspin',
 };
 
 export type PlayerState = {
@@ -70,6 +77,10 @@ export type PlayerState = {
   charge: number;
   /** Where this player is aiming, so both clients can draw the marker. */
   aim: { x: number; z: number };
+  /** 1 = fresh, 0 = exhausted. Low stamina slows the player and costs accuracy. */
+  stamina: number;
+  /** The shot type currently selected, so the HUD can show it. */
+  shot: ShotType;
 };
 
 export type BallState = {
@@ -84,6 +95,14 @@ export type BallState = {
   bouncesSinceHit: number;
   /** True once the ball is out of play and we are waiting for the reset. */
   dead: boolean;
+  /** -1 (backspin) .. +1 (topspin). Changes flight and bounce; see ballPhysics. */
+  spin: number;
+  /** True while the ball in flight is a serve that has not bounced yet. */
+  isServe: boolean;
+  /** The current ball clipped the net cord and carried on. */
+  netCord: boolean;
+  /** Strikes so far this point, serve included. */
+  rallyHits: number;
 };
 
 export type RallyPhase =
@@ -102,13 +121,55 @@ export type PointReason =
   | 'net'
   | 'double-bounce'
   | 'winner'
+  | 'double-fault'
   | null;
 
+/** One side's numbers for the match-stats screen. */
+export type SideStats = {
+  pointsWon: number;
+  aces: number;
+  doubleFaults: number;
+  firstServes: number;
+  firstServesIn: number;
+  /** Points won with a ball the opponent could not return. */
+  winners: number;
+  /** Points lost by hitting out or into the net (serves excluded). */
+  errors: number;
+  /** Shots struck with near-perfect timing. */
+  perfectShots: number;
+  longestRally: number;
+};
+
+export const EMPTY_STATS: SideStats = {
+  pointsWon: 0,
+  aces: 0,
+  doubleFaults: 0,
+  firstServes: 0,
+  firstServesIn: 0,
+  winners: 0,
+  errors: 0,
+  perfectShots: 0,
+  longestRally: 0,
+};
+
 export type MatchState = {
-  /** Points in the current game, per side: 0, 1, 2, 3 = love, 15, 30, 40. */
+  /**
+   * Points in the current game, per side: 0, 1, 2, 3 = love, 15, 30, 40.
+   * In a tie-break these are plain tie-break points.
+   */
   scores: [number, number];
-  /** Games won, per side. */
+  /** Games won in the current set, per side. */
   games: [number, number];
+  /** Sets won, per side. */
+  sets: [number, number];
+  /** Games score of every finished set, in order. */
+  setScores: [number, number][];
+  /** True while the current game is a tie-break. */
+  tiebreak: boolean;
+  /** Who served the first point of the current tie-break. */
+  tiebreakStarter: PlayerSide;
+  /** 1 or 2: which serve of the point is next. */
+  serveNumber: 1 | 2;
   /** Which side serves the current point. */
   server: PlayerSide;
   phase: RallyPhase;
@@ -118,6 +179,11 @@ export type MatchState = {
   winner: PlayerSide | null;
   /** Seconds left in the point-over pause. */
   resetTimer: number;
+  /**
+   * Set during the pause after a fault or a let: the pause ends in a serve
+   * without a point having been played.
+   */
+  replay: 'fault' | 'let' | null;
 };
 
 /**
@@ -139,16 +205,37 @@ export type GameSnapshot = {
   ackedSeq: [number, number];
   /** True while a player is disconnected; the simulation is frozen. */
   paused: boolean;
+  /** The rules this match is played under. */
+  config: MatchConfig;
+  /**
+   * Seed for shot error. Kept in the snapshot, never Math.random, so stepping
+   * stays deterministic (a replay from a serialised snapshot lands the same).
+   */
+  rng: number;
+  stats: [SideStats, SideStats];
 };
 
 /** Events the host emits for one-shot effects (sound, callouts). */
 export type GameEvent =
-  | { type: 'hit'; side: PlayerSide; power: number }
+  | {
+      type: 'hit';
+      side: PlayerSide;
+      power: number;
+      /** 0..1 timing quality; above PERFECT_QUALITY is a perfect strike. */
+      quality?: number;
+      shot?: ShotType | 'serve' | 'smash' | 'volley';
+    }
+  /** A serve missed. `second` is true when it was the second serve (a double fault). */
+  | { type: 'fault'; side: PlayerSide; second: boolean }
+  /** A serve clipped the net and landed in: replay the serve. */
+  | { type: 'let' }
+  /** A set was won; `setScore` is that set's final games score. */
+  | { type: 'set'; winner: PlayerSide; sets: [number, number]; setScore: [number, number] }
   | { type: 'bounce'; position: Vec3 }
   | { type: 'net' }
   | { type: 'out' }
   /** A point was won. `scores` are the game's points after it; `server` served this game. */
-  | { type: 'score'; scores: [number, number]; server: PlayerSide }
+  | { type: 'score'; scores: [number, number]; server: PlayerSide; tiebreak?: boolean }
   /** A game was won; `games` is the games score after it. */
   | { type: 'game'; winner: PlayerSide; games: [number, number] }
   | { type: 'match-over'; winner: PlayerSide };

@@ -11,22 +11,52 @@ Vite and TypeScript.
 | --- | --- |
 | `W` `A` `S` `D` | Move your player |
 | Mouse | Aims the target marker on the court |
-| Left click | Hit the ball |
+| Left click | Hit the ball, or serve |
 | Hold right click | Charge power |
+| Hold `Shift` | Slice (on a serve: slice serve) |
+| Hold `Space` | Lob |
+| Hold `Q` | Drop shot |
+| Hold `E` | Flat drive (on a serve: big flat serve) |
 | `C` | Switch camera view |
 | `V` | Turn the umpire's score calls on or off |
 
 Where you point the marker is where the ball is headed, so aiming matters as much
-as timing. If you do not click in time, an auto-swing covers you, though a
-deliberate shot gives you far more control.
+as timing. Click when the ball is about a racket's length away: a perfectly timed
+shot hits harder and lands closer to the marker (you will see **PERFECT!**), while
+a late, stretched or on-the-run shot wanders and can go out. If you do not click,
+an auto-swing still returns the ball, but softly and safely.
+
+With nothing held, a shot is a topspin drive and a serve is a safe kick serve.
+Running drains your **stamina** during a rally; a tired player is slower and less
+accurate, and recovers between points.
 
 ### Scoring
 
-Real tennis scoring. Within a game, points go love, 15, 30, 40, then game.
-At 40-40 it is **deuce**; the next point gives that player the **advantage**,
-and winning the point after that wins the game, while losing it goes back to
-deuce, as many times as it takes. One player serves a whole game and the serve
-alternates each game. The first player to win **3 games** wins the match.
+Real tennis rules. Serve from behind the baseline into the service box
+diagonally opposite, from the right-hand side on the first point and switching
+sides every point. A serve that misses the box (or hits the net) is a **fault**
+and you get a second serve; miss that too and it is a **double fault**. A serve
+that clips the net and lands in is a **let** and is replayed.
+
+Within a game, points go love, 15, 30, 40, then game. At 40-40 it is **deuce**;
+the next point gives that player the **advantage**, and winning the point after
+that wins the game, while losing it goes back to deuce, as many times as it
+takes. One player serves a whole game and the serve alternates each game.
+
+Choose the match length on the Play page (it also applies to rooms you host):
+
+| Format | Sets |
+| --- | --- |
+| Classic | First to 3 games |
+| Short set (default) | One set to 4 games, tie-break at 4-all |
+| Best of 3 short sets | Sets to 4 games |
+| Full set | One set to 6 games, tie-break at 6-all |
+| Best of 3 sets | Real tennis |
+| Best of 5 sets | Grand final length |
+
+A tie-break is first to 7 points with a two-point lead; the serve changes after
+the first point and then every two points. The end screen shows the match stats:
+aces, double faults, first serves in, winners, errors and perfect shots.
 
 The chair umpire calls every point the way it is called at a Grand Slam,
 server's score first: "Fifteen, love.", "Thirty all.", "Deuce!",
@@ -48,8 +78,12 @@ Before every match, rematches included, you vote on where to play:
 Against the computer or in practice, you just pick one. Online, both players
 vote within 15 seconds: if you agree, that venue it is; if not, a coin flip
 picks one of the two votes. If someone does not vote in time, the votes cast
-so far decide. The venue changes only the look and the crowd's colours, never
-the rules or how the ball plays.
+so far decide.
+
+Each court plays differently. **Clay** sits the ball up and slows it down, and
+players slide, so rallies are long. **Grass** keeps the ball low and fast: big
+serves and slices win points. **Hard** is in between. Topspin kicks up off the
+bounce; slice and drop shots stay low.
 
 ## Customize your player
 
@@ -98,7 +132,9 @@ npm run dev
 The rules engine has a headless check suite. Run it with:
 
 ```bash
-npm run check:sim
+npm run check        # everything: rules, network guest, and full AI matches
+npm run check:sim    # the rules engine
+npm run check:match  # whole AI-vs-AI matches on every surface and format
 ```
 
 ## Deployment

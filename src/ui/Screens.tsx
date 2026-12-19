@@ -19,6 +19,8 @@ import type { CameraMode, PlayerProfile, PlayerSide } from '../game/types';
 import { CAMERA_MODES, CAMERA_MODE_LABELS } from '../game/types';
 import { SHIRT_COLORS } from '../game/constants';
 import { gameScore, pointLabel } from '../game/tennisScore';
+import { SHOT_SPECS, SURFACE_INFO, VENUE_SURFACE } from '../game/rules';
+import type { SideStats } from '../game/types';
 import { useStore } from '../state/store';
 import { inviteUrlFor } from '../net/peer';
 import './ui.css';
@@ -352,6 +354,13 @@ export function Hud(props: {
   const mode = useStore((s) => s.mode);
   const connection = useStore((s) => s.connection);
   const latencyMs = useStore((s) => s.latencyMs);
+  const detail = useStore((s) => s.detail);
+  const shot = useStore((s) => s.shot);
+  // Both players know the venue from the vote, so this is right from the
+  // first frame, before the first snapshot has been mirrored.
+  const venue = useStore((s) => s.venue);
+  const tiebreak = detail.tiebreak;
+  const setsFor = (who: PlayerSide) => detail.setScores.map((score) => score[who]);
 
   const networked = mode === 'host' || mode === 'guest' || mode === 'spectator';
   // The store mirrors phase but not the server, so the side that is behind on
@@ -364,7 +373,7 @@ export function Hud(props: {
     <div className="hud" aria-live="polite">
       <div
         className="scoreboard"
-        aria-label={`Games ${games[0]} to ${games[1]}; points ${pointLabel(scores, 0)} to ${pointLabel(scores, 1)}`}
+        aria-label={`Sets ${detail.sets[0]} to ${detail.sets[1]}; games ${games[0]} to ${games[1]}; points ${pointLabel(scores, 0, tiebreak)} to ${pointLabel(scores, 1, tiebreak)}`}
       >
         <div className="score-side">
           <span
@@ -374,15 +383,27 @@ export function Hud(props: {
           />
           <span className="score-name">{displayName(profiles[0], 0)}</span>
           <ServeMarker show={server === 0} />
+          {setsFor(0).map((g, i) => (
+            <span key={i} className="score-set" title={`Set ${i + 1}`}>{g}</span>
+          ))}
           <span className="score-games" title="Games">{games[0]}</span>
-          <span className="score-value">{pointLabel(scores, 0)}</span>
+          <span className="score-value">{pointLabel(scores, 0, tiebreak)}</span>
         </div>
         <span className="score-sep" aria-hidden="true">
-          {gameScore(scores).kind === 'deuce' ? <span className="score-deuce">DEUCE</span> : ':'}
+          {tiebreak ? (
+            <span className="score-deuce">TIE-BREAK</span>
+          ) : gameScore(scores).kind === 'deuce' ? (
+            <span className="score-deuce">DEUCE</span>
+          ) : (
+            ':'
+          )}
         </span>
         <div className="score-side score-side-right">
-          <span className="score-value">{pointLabel(scores, 1)}</span>
+          <span className="score-value">{pointLabel(scores, 1, tiebreak)}</span>
           <span className="score-games" title="Games">{games[1]}</span>
+          {setsFor(1).map((g, i) => (
+            <span key={i} className="score-set" title={`Set ${i + 1}`}>{g}</span>
+          ))}
           <ServeMarker show={server === 1} />
           <span className="score-name">{displayName(profiles[1], 1)}</span>
           <span
@@ -396,9 +417,44 @@ export function Hud(props: {
       {serving ? (
         <p className="serve-hint">
           {server === side
-            ? 'Your serve, click to hit'
-            : `${displayName(profiles[server], server)} to serve`}
+            ? detail.serveNumber === 2
+              ? 'Second serve: play it safe'
+              : 'Your serve, click to hit'
+            : `${displayName(profiles[server], server)} to serve${detail.serveNumber === 2 ? ' (second serve)' : ''}`}
         </p>
+      ) : null}
+
+      {mode !== 'spectator' ? (
+        <div className="shot-panel" aria-live="off">
+          <div className="shot-row">
+            <span className="shot-label">Shot</span>
+            <span className="shot-current">
+              {serving && server === side
+                ? shot === 'flat'
+                  ? 'Flat serve'
+                  : shot === 'slice'
+                    ? 'Slice serve'
+                    : 'Kick serve'
+                : SHOT_SPECS[shot].label}
+            </span>
+          </div>
+          <div className="shot-keys">
+            <span className={shot === 'slice' ? 'is-on' : ''}><kbd>Shift</kbd> slice</span>
+            <span className={shot === 'lob' ? 'is-on' : ''}><kbd>Space</kbd> lob</span>
+            <span className={shot === 'drop' ? 'is-on' : ''}><kbd>Q</kbd> drop</span>
+            <span className={shot === 'flat' ? 'is-on' : ''}><kbd>E</kbd> flat</span>
+          </div>
+          <div className="stamina-row" title="Stamina">
+            <span className="shot-label">Stamina</span>
+            <span className="stamina-bar">
+              <span
+                className={`stamina-fill ${detail.stamina[side] < 0.35 ? 'is-low' : ''}`}
+                style={{ width: `${Math.round(detail.stamina[side] * 100)}%` }}
+              />
+            </span>
+          </div>
+          <div className="surface-tag">{SURFACE_INFO[VENUE_SURFACE[venue]].label} court</div>
+        </div>
       ) : null}
 
       <CameraSwitcher />
@@ -451,6 +507,10 @@ export function MatchOverScreen(props: {
   const profiles = useStore((s) => s.profiles);
   const games = useStore((s) => s.games);
   const side = useStore((s) => s.side);
+  const detail = useStore((s) => s.detail);
+  // Show finished sets when there are any (every format ends on a set now);
+  // fall back to the games score for a match that ended some other way.
+  const sets = detail.setScores.length > 0 ? detail.setScores : [games];
 
   const youWon = winner !== null && winner === side;
   const heading =
@@ -474,7 +534,9 @@ export function MatchOverScreen(props: {
             aria-hidden="true"
           />
           <span className="final-name">{displayName(profiles[0], 0)}</span>
-          <span className="final-value">{games[0]}</span>
+          {sets.map((set, i) => (
+            <span key={i} className="final-value">{set[0]}</span>
+          ))}
         </div>
         <div className="final-side">
           <span
@@ -483,9 +545,13 @@ export function MatchOverScreen(props: {
             aria-hidden="true"
           />
           <span className="final-name">{displayName(profiles[1], 1)}</span>
-          <span className="final-value">{games[1]}</span>
+          {sets.map((set, i) => (
+            <span key={i} className="final-value">{set[1]}</span>
+          ))}
         </div>
       </div>
+
+      <MatchStats stats={detail.stats} names={[displayName(profiles[0], 0), displayName(profiles[1], 1)]} />
 
       <div className="row">
         <button type="button" className="btn btn-ghost" onClick={props.onExit}>
@@ -496,6 +562,48 @@ export function MatchOverScreen(props: {
         </button>
       </div>
     </ScreenShell>
+  );
+}
+
+/** The end-of-match numbers, side by side, the better figure highlighted. */
+function MatchStats(props: { stats: [SideStats, SideStats]; names: [string, string] }): React.ReactElement {
+  const [a, b] = props.stats;
+  const pct = (s: SideStats) => (s.firstServes > 0 ? Math.round((100 * s.firstServesIn) / s.firstServes) : 0);
+  const rows: { label: string; values: [number, number]; suffix?: string; lowerIsBetter?: boolean }[] = [
+    { label: 'Points won', values: [a.pointsWon, b.pointsWon] },
+    { label: 'Aces', values: [a.aces, b.aces] },
+    { label: 'Double faults', values: [a.doubleFaults, b.doubleFaults], lowerIsBetter: true },
+    { label: '1st serve in', values: [pct(a), pct(b)], suffix: '%' },
+    { label: 'Winners', values: [a.winners, b.winners] },
+    { label: 'Errors', values: [a.errors, b.errors], lowerIsBetter: true },
+    { label: 'Perfect shots', values: [a.perfectShots, b.perfectShots] },
+  ];
+  return (
+    <table className="match-stats" aria-label="Match statistics">
+      <thead>
+        <tr>
+          <th scope="col">{props.names[0]}</th>
+          <th scope="col" />
+          <th scope="col">{props.names[1]}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => {
+          const [x, y] = row.values;
+          const better = x === y ? -1 : (row.lowerIsBetter ? x < y : x > y) ? 0 : 1;
+          return (
+            <tr key={row.label}>
+              <td className={better === 0 ? 'is-better' : ''}>{x}{row.suffix ?? ''}</td>
+              <th scope="row">{row.label}</th>
+              <td className={better === 1 ? 'is-better' : ''}>{y}{row.suffix ?? ''}</td>
+            </tr>
+          );
+        })}
+        <tr>
+          <td colSpan={3} className="st-muted">Longest rally: {Math.max(a.longestRally, b.longestRally)} shots</td>
+        </tr>
+      </tbody>
+    </table>
   );
 }
 

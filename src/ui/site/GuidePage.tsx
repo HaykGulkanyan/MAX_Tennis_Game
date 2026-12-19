@@ -12,8 +12,12 @@ import { rosterEntry } from './roster';
 const CONTROLS: [string, string][] = [
   ['W A S D', 'Move your player'],
   ['Mouse', 'Aim the marker on the court'],
-  ['Left click', 'Hit the ball'],
+  ['Left click', 'Hit the ball (or serve)'],
   ['Hold right', 'Hold right click to charge power'],
+  ['Shift', 'Hold for a slice (on a serve: slice serve)'],
+  ['Space', 'Hold for a lob'],
+  ['Q', 'Hold for a drop shot'],
+  ['E', 'Hold for a flat drive (on a serve: big flat serve)'],
   ['C', 'Switch camera view'],
   ['V', "Umpire's calls on or off"],
 ];
@@ -60,8 +64,12 @@ export function GuidePage(props: { actions: SiteActions }): React.ReactElement {
           </div>
           <aside className="st-tip">
             <p className="st-tip-kicker">Pro tip</p>
-            <p className="st-display st-tip-title">Missed the timing? An auto-swing covers you.</p>
-            <p>But a deliberate click gives you far more control over where the ball lands.</p>
+            <p className="st-display st-tip-title">Click when the ball is about a racket's length away.</p>
+            <p>
+              A perfectly timed click hits harder and lands closer to your marker. Late, stretched or on-the-run
+              shots wander, and can go out. Miss the click and an auto-swing still gets it back, but safely and
+              softly.
+            </p>
           </aside>
         </section>
 
@@ -70,8 +78,11 @@ export function GuidePage(props: { actions: SiteActions }): React.ReactElement {
             Scoring
           </h2>
           <p className="st-lead st-muted st-below-h2">
-            Real tennis scoring. One player serves a whole game, then the serve switches. First to 3 games wins the
-            match.
+            Real tennis rules. Serve from behind the baseline into the box diagonally opposite, switching sides each
+            point. Miss it and you get a second serve; miss that too and it is a double fault. A serve that clips the
+            net and lands in is a let, and is played again. One player serves a whole game, then the serve switches.
+            Win a set by reaching the set's games with a two-game lead; at games-all a tie-break (first to 7, two
+            clear) decides it. Pick the match length on the Play page.
           </p>
           <ol className="st-ladder" aria-label="Points in a game">
             {LADDER.map(([pts, label]) => (

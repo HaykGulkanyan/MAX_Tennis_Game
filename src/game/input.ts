@@ -15,6 +15,7 @@
  */
 
 import { SHOT } from './constants';
+import type { ShotType } from './rules';
 import type { GameSnapshot, PlayerInput, PlayerSide } from './types';
 
 export type InputController = {
@@ -38,6 +39,8 @@ export type InputController = {
   getCharge(): number;
   /** True while right mouse is held. */
   isCharging(): boolean;
+  /** The shot type the held keys select right now. */
+  getShot(): ShotType;
   /**
    * Use up the charge because this player just hit the ball. A held button
    * stops charging until it is released and pressed again, so every powered
@@ -65,6 +68,22 @@ const MOVE_KEYS: Record<string, 'up' | 'down' | 'left' | 'right'> = {
   ArrowRight: 'right',
 };
 
+/**
+ * Shot keys, held while the shot is struck (by a click or the auto-swing):
+ * nothing held plays topspin. On a serve, plain is the safe kick serve,
+ * E the big flat serve and Shift the slice serve.
+ */
+const SHOT_KEYS: Record<string, ShotType> = {
+  ShiftLeft: 'slice',
+  ShiftRight: 'slice',
+  Space: 'lob',
+  KeyQ: 'drop',
+  KeyE: 'flat',
+};
+
+/** When several shot keys are held, the more specific shot wins. */
+const SHOT_PRIORITY: ShotType[] = ['drop', 'lob', 'slice', 'flat'];
+
 /** Movement axes in "player-relative" space, before the per-side mapping. */
 type Held = { up: boolean; down: boolean; left: boolean; right: boolean };
 
@@ -85,6 +104,13 @@ function isTextEntry(target: EventTarget | null): boolean {
 
 export function createInputController(): InputController {
   const held: Held = { up: false, down: false, left: false, right: false };
+  /** Shot keys currently held. */
+  const shotHeld = new Set<ShotType>();
+
+  function currentShot(): ShotType {
+    for (const shot of SHOT_PRIORITY) if (shotHeld.has(shot)) return shot;
+    return 'topspin';
+  }
 
   let aimX = 0;
   let aimZ = 0;
@@ -165,6 +191,7 @@ export function createInputController(): InputController {
     held.down = false;
     held.left = false;
     held.right = false;
+    shotHeld.clear();
     charging = false;
     // A charge interrupted by losing focus was not aimed at anything, so it is
     // discarded outright rather than held over for the next sample.
@@ -175,6 +202,13 @@ export function createInputController(): InputController {
   const onKeyDown = (event: Event): void => {
     const ke = event as KeyboardEvent;
     if (isTextEntry(ke.target)) return;
+    const shot = SHOT_KEYS[ke.code];
+    if (shot !== undefined) {
+      shotHeld.add(shot);
+      // Space would otherwise scroll the page or press a focused button.
+      if (ke.code === 'Space') ke.preventDefault();
+      return;
+    }
     const action = MOVE_KEYS[ke.code];
     if (action === undefined) return;
     held[action] = true;
@@ -185,6 +219,12 @@ export function createInputController(): InputController {
     // Deliberately NOT filtered by `isTextEntry`: if a key went down on the
     // canvas and the user focused a field before releasing it, we still want
     // the release, otherwise that key sticks.
+    const shot = SHOT_KEYS[ke.code];
+    if (shot !== undefined) {
+      // Shift has two keys; only let go of slice when neither is held.
+      if (!(ke.code.startsWith('Shift') && ke.shiftKey)) shotHeld.delete(shot);
+      return;
+    }
     const action = MOVE_KEYS[ke.code];
     if (action === undefined) return;
     held[action] = false;
@@ -344,7 +384,7 @@ export function createInputController(): InputController {
     shootLatched = false;
     if (shoot) releasedCharge = 0;
 
-    return { seq, moveX, moveZ, aimX, aimZ, shoot, charge };
+    return { seq, moveX, moveZ, aimX, aimZ, shoot, charge, shot: currentShot() };
   }
 
   return {
@@ -372,6 +412,7 @@ export function createInputController(): InputController {
     getAim: () => ({ x: aimX, z: aimZ }),
     getCharge: currentCharge,
     isCharging: () => charging,
+    getShot: currentShot,
     spendCharge(): void {
       /*
        * Without this, holding right mouse for the whole match gave every shot

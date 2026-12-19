@@ -13,7 +13,7 @@
  * "Game, Hayk. Hayk leads, two games to one.", "Game, set and match, Hayk!".
  */
 
-import { gameCall, matchCall, pointCall } from '../game/tennisScore'
+import { gameCall, matchCall, pointCall, setCall } from '../game/tennisScore'
 import type { PlayerSide } from '../game/types'
 
 let enabled = true
@@ -123,8 +123,16 @@ function say(text: string): void {
   }
 }
 
-function reasonPrefix(reason: 'out' | 'net' | null): string {
-  return reason === 'out' ? 'Out! ' : reason === 'net' ? 'Net! ' : ''
+export type CallReason = 'out' | 'net' | 'double-fault' | null
+
+function reasonPrefix(reason: CallReason): string {
+  return reason === 'out'
+    ? 'Out! '
+    : reason === 'net'
+      ? 'Net! '
+      : reason === 'double-fault'
+        ? 'Double fault. '
+        : ''
 }
 
 /** Call the score after a point that did not end the game. */
@@ -132,9 +140,31 @@ export function announcePoint(
   points: readonly [number, number],
   server: PlayerSide,
   names: readonly [string, string],
-  reason: 'out' | 'net' | null,
+  reason: CallReason,
+  tiebreak = false,
 ): void {
-  say(reasonPrefix(reason) + pointCall(points, server, names))
+  say(reasonPrefix(reason) + pointCall(points, server, names, tiebreak))
+}
+
+/** A first serve missed. */
+export function announceFault(): void {
+  say('Fault.')
+}
+
+/** A serve clipped the net and landed in. */
+export function announceLet(second: boolean): void {
+  say(second ? 'Let. Second serve.' : 'Let. First serve.')
+}
+
+/** Call a set won, when the match goes on. */
+export function announceSet(
+  winner: PlayerSide,
+  setNumber: number,
+  setScore: readonly [number, number],
+  names: readonly [string, string],
+  reason: CallReason,
+): void {
+  say(reasonPrefix(reason) + setCall(winner, setNumber, setScore, names))
 }
 
 /** Call a game won, and the games score. */
@@ -142,7 +172,7 @@ export function announceGame(
   winner: PlayerSide,
   games: readonly [number, number],
   names: readonly [string, string],
-  reason: 'out' | 'net' | null,
+  reason: CallReason,
 ): void {
   say(reasonPrefix(reason) + gameCall(winner, games, names))
 }

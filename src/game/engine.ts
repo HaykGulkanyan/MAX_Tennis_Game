@@ -15,8 +15,11 @@ import {
   createInitialSnapshot,
   predictPlayer,
   resetMatch,
+  setConfig,
   step,
 } from './simulation';
+import { sanitizeConfig } from './rules';
+import type { MatchConfig } from './rules';
 import type {
   GameEvent,
   GameSnapshot,
@@ -57,6 +60,11 @@ export type EngineOptions = {
    * mispredicts every shot.
    */
   onLocalInput?: (input: PlayerInput) => void;
+  /**
+   * The rules to play under (authority only; a guest takes them from the
+   * host's snapshots). Defaults to the classic format on hard court.
+   */
+  config?: MatchConfig;
 };
 
 export class Engine {
@@ -92,7 +100,8 @@ export class Engine {
     this.options = options;
     this.role = options.role;
     this.side = options.side;
-    this.snapshot = createInitialSnapshot();
+    // Each match gets its own shot-error seed, so no two play out the same.
+    this.snapshot = createInitialSnapshot(options.config, (Date.now() ^ (Math.random() * 0x7fffffff)) >>> 0);
   }
 
   /** Set the host's self-imposed delay from the measured round-trip time. */
@@ -143,6 +152,9 @@ export class Engine {
     if (incoming.tick < this.lastAppliedTick) return;
     this.lastAppliedTick = incoming.tick;
 
+    // The rules arrive over the wire: check them like any other network data,
+    // and fill them in if the host's build predates them.
+    incoming.config = sanitizeConfig(incoming.config);
     this.snapshot = incoming;
 
     if (this.role !== 'guest') return;
@@ -221,7 +233,9 @@ export class Engine {
     }
   }
 
-  restart(): void {
+  /** Start the match again, optionally under new rules (a rematch). */
+  restart(config?: MatchConfig): void {
+    if (config) setConfig(this.snapshot, config);
     resetMatch(this.snapshot);
   }
 }

@@ -2,8 +2,9 @@
  * The venues a match can be played at, voted on before every game.
  *
  * Plain data, shared by the vote screen (names and blurbs) and the scene
- * (colours and light). Purely visual: every venue plays by the same rules and
- * physics, so a venue can never change who wins a point.
+ * (colours and light). Each venue's court surface (rules.ts, VENUE_SURFACE)
+ * changes how the ball bounces and how players move: clay is slow and high,
+ * grass fast and low.
  */
 
 export const VENUES = ['beach', 'paris', 'sydney'] as const;
@@ -23,17 +24,17 @@ export const VENUE_INFO: Record<Venue, VenueInfo> = {
   beach: {
     name: 'Sunset Beach',
     surface: 'Clay court',
-    blurb: 'Sand, sea and palm trees, on red clay.',
+    blurb: 'Sand, sea and palm trees, on red clay. Slow, high bounce: long rallies.',
   },
   paris: {
     name: 'Paris',
     surface: 'Grass court',
-    blurb: 'Fresh-cut grass in the shadow of the Eiffel Tower.',
+    blurb: 'Fresh-cut grass in the shadow of the Eiffel Tower. Fast and low: big serves rule.',
   },
   sydney: {
     name: 'Sydney Harbour',
     surface: 'Hard court',
-    blurb: 'The Opera House and the Harbour Bridge across the water.',
+    blurb: 'The Opera House and the Harbour Bridge across the water. True, medium-paced bounce.',
   },
 };
 

@@ -10,6 +10,7 @@ import { useState } from 'react';
 import type React from 'react';
 
 import type { Difficulty } from '../../game/types';
+import { FORMATS, FORMAT_IDS } from '../../game/rules';
 import { useStore } from '../../state/store';
 import { CourtLines, PageTitle, PlayIcon } from './chrome';
 import type { SiteActions } from './chrome';
@@ -130,6 +131,8 @@ export function PlayPage(props: { actions: SiteActions }): React.ReactElement {
   const roomPublic = useStore((s) => s.roomPublic);
   const setRoomPublic = useStore((s) => s.setRoomPublic);
   const note = DIFFICULTIES.find((d) => d.value === difficulty)?.note ?? '';
+  const format = useStore((s) => s.format);
+  const setFormat = useStore((s) => s.setFormat);
 
   return (
     <>
@@ -137,9 +140,22 @@ export function PlayPage(props: { actions: SiteActions }): React.ReactElement {
         <CourtLines variant="left" />
         <div className="st-wrap st-band-row">
           <div className="st-band-copy">
-            <p className="st-kicker">First to 3 games</p>
+            <p className="st-kicker">{FORMATS[format].label}</p>
             <PageTitle id="play-title">Choose your match</PageTitle>
-            <p className="st-lead">Real scoring, deuce and advantage included. Every mode plays on the same court with the same umpire.</p>
+            <p className="st-lead">
+              Real tennis rules: service boxes, faults and second serves, deuce, tie-breaks and sets. Clay, grass and
+              hard courts each play differently.
+            </p>
+            <label className="st-field st-format-field">
+              <span>Match length (vs Computer and your own rooms)</span>
+              <select className="st-input" value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
+                {FORMAT_IDS.map((id) => (
+                  <option key={id} value={id}>
+                    {FORMATS[id].label}: {FORMATS[id].blurb}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           <div className="st-vs" aria-hidden="true">
             <img src={rosterEntry('headband')?.image} alt="" />

@@ -1108,3 +1108,8 @@
   .st-roster-card img,
   .st-court-card img { transition: none; }
 }
+
+.st-format-field {
+  margin-top: 14px;
+  max-width: 460px;
+}

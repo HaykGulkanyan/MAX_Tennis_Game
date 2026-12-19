@@ -3,10 +3,36 @@
  *
  * Deliberately free of React and THREE so the rules live in one testable place.
  * Only the host ever calls `step`; the guest renders the snapshots it produces.
+ *
+ * Everything that varies per match (surface, format, attributes) comes from
+ * `snapshot.config`, and the only randomness (shot error) comes from
+ * `snapshot.rng`, so stepping stays deterministic: replaying the same inputs
+ * from a serialised snapshot lands on exactly the same state, which the
+ * guest's prediction depends on.
  */
 
 import { COURT, MATCH, NET, PHYSICS, PLAYER, SHOT, TICK } from './constants';
-import { normaliseDeuce, wonGame } from './tennisScore';
+import { bounceFor, gravityFor, SPIN_AFTER_BOUNCE } from './ballPhysics';
+import {
+  attributeFactor,
+  defaultConfig,
+  isShotType,
+  sanitizeConfig,
+  SERVE_SPECS,
+  SHOT_SPECS,
+  SURFACE_INFO,
+} from './rules';
+import type { MatchConfig, ShotSpec, ShotType } from './rules';
+import {
+  normaliseDeuce,
+  serveCourt,
+  tiebreakDue,
+  tiebreakServer,
+  wonGame,
+  wonSet,
+  wonTiebreak,
+} from './tennisScore';
+import { EMPTY_STATS } from './types';
 import type {
   BallState,
   GameEvent,
@@ -18,7 +44,12 @@ import type {
   Vec3,
 } from './types';
 
+/** Timing quality at or above this is a perfect strike (callout, bonus pace). */
+export const PERFECT_QUALITY = 0.86;
+
 const vec = (x = 0, y = 0, z = 0): Vec3 => ({ x, y, z });
+const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+const other = (side: PlayerSide): PlayerSide => (side === 0 ? 1 : 0);
 
 /** Which way this side hits: side 0 defends -Z so it hits toward +Z. */
 const attackDir = (side: PlayerSide): number => (side === 0 ? 1 : -1);
@@ -27,55 +58,127 @@ const attackDir = (side: PlayerSide): number => (side === 0 ? 1 : -1);
 const defendDir = (side: PlayerSide): number => (side === 0 ? -1 : 1);
 
 /**
- * Where a player stands at the start of a point. The receiver waits just
- * inside the baseline; the server starts behind it, since they may not cross
- * it until the serve is struck (see `keepServerBehindBaseline`).
+ * The world X direction that is on this player's right hand. Side 0 faces +Z,
+ * and its camera shows world -X on the right of the screen; side 1 faces -Z
+ * and sees +X on the right.
  */
-function spawnPosition(side: PlayerSide, serving: boolean): Vec3 {
-  const depth = serving
-    ? COURT.halfLength + PLAYER.serveStandBack
-    : COURT.halfLength - 1.4;
-  return vec(0, 0, defendDir(side) * depth);
+const rightDir = (side: PlayerSide): number => (side === 0 ? -1 : 1);
+
+// --- Randomness --------------------------------------------------------------
+
+/** mulberry32 stepped on the snapshot's own seed. Returns [0, 1). */
+function nextRandom(snapshot: GameSnapshot): number {
+  const a = (snapshot.rng + 0x6d2b79f5) >>> 0;
+  snapshot.rng = a;
+  let t = Math.imul(a ^ (a >>> 15), 1 | a);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
-function makePlayer(side: PlayerSide, serving: boolean): PlayerState {
+/** Roughly normal, mean 0, standard deviation 1 (sum of three uniforms). */
+function gaussian(snapshot: GameSnapshot): number {
+  return (nextRandom(snapshot) + nextRandom(snapshot) + nextRandom(snapshot) - 1.5) / 0.5;
+}
+
+// --- Serving geometry ----------------------------------------------------------
+
+function serveRules(snapshot: GameSnapshot): boolean {
+  return snapshot.config.format.serveRules;
+}
+
+/**
+ * Which X half the server stands in for the coming point: their right for the
+ * deuce court, their left for the ad court. Zero when serve rules are off.
+ */
+function serverHalf(snapshot: GameSnapshot): number {
+  if (!serveRules(snapshot)) return 0;
+  const side = snapshot.match.server;
+  const court = serveCourt(snapshot.match.scores);
+  return court === 'deuce' ? rightDir(side) : -rightDir(side);
+}
+
+/**
+ * Where a player stands at the start of a point. The server starts behind the
+ * baseline on the correct half; the receiver waits diagonally opposite.
+ */
+function spawnPosition(snapshot: GameSnapshot, side: PlayerSide): Vec3 {
+  const serving = snapshot.match.server === side;
+  const half = serverHalf(snapshot);
+  if (serving) {
+    return vec(half * 1.1, 0, defendDir(side) * (COURT.halfLength + PLAYER.serveStandBack));
+  }
+  // The serve crosses to the other X half, so the receiver shades that way.
+  return vec(-half * 1.6, 0, defendDir(side) * (COURT.halfLength - 1.4));
+}
+
+function makePlayer(side: PlayerSide): PlayerState {
   return {
-    position: spawnPosition(side, serving),
+    position: vec(),
     velocity: vec(),
     swingCooldown: 0,
     swingTimer: 0,
     charge: 0,
     aim: { x: 0, z: attackDir(side) * COURT.serviceLine },
+    stamina: 1,
+    shot: 'topspin',
   };
 }
 
-export function createInitialSnapshot(): GameSnapshot {
+function freshMatch(): MatchState {
+  return {
+    scores: [0, 0],
+    games: [0, 0],
+    sets: [0, 0],
+    setScores: [],
+    tiebreak: false,
+    tiebreakStarter: 0,
+    serveNumber: 1,
+    server: 0,
+    phase: 'serving',
+    reason: null,
+    lastPointWinner: null,
+    winner: null,
+    resetTimer: 0,
+    replay: null,
+  };
+}
+
+export function createInitialSnapshot(config: MatchConfig = defaultConfig(), seed = 0x2545f491): GameSnapshot {
   const snapshot: GameSnapshot = {
     tick: 0,
     // Side 0 serves first.
-    players: [makePlayer(0, true), makePlayer(1, false)],
+    players: [makePlayer(0), makePlayer(1)],
     ball: {
       position: vec(),
       velocity: vec(),
       lastHitBy: null,
       bouncesSinceHit: 0,
       dead: false,
+      spin: 0,
+      isServe: false,
+      netCord: false,
+      rallyHits: 0,
     },
-    match: {
-      scores: [0, 0],
-      games: [0, 0],
-      server: 0,
-      phase: 'serving',
-      reason: null,
-      lastPointWinner: null,
-      winner: null,
-      resetTimer: 0,
-    },
+    match: freshMatch(),
     ackedSeq: [0, 0],
     paused: false,
+    config: sanitizeConfig(config),
+    rng: seed >>> 0,
+    stats: [{ ...EMPTY_STATS }, { ...EMPTY_STATS }],
   };
-  placeBallForServe(snapshot);
+  resetForNextPoint(snapshot);
   return snapshot;
+}
+
+/** Where the ball sits while the server holds it. */
+function serveBallPosition(snapshot: GameSnapshot): Vec3 {
+  const server = snapshot.match.server;
+  const player = snapshot.players[server];
+  return vec(
+    player.position.x + 0.5 * attackDir(server),
+    1.25,
+    player.position.z + 0.35 * attackDir(server),
+  );
 }
 
 /**
@@ -83,44 +186,46 @@ export function createInitialSnapshot(): GameSnapshot {
  * carried, so it follows the server until they strike it.
  */
 function placeBallForServe(snapshot: GameSnapshot): void {
-  const server = snapshot.match.server;
-  const player = snapshot.players[server];
   const ball = snapshot.ball;
-  ball.position = vec(
-    player.position.x + 0.5 * attackDir(server),
-    1.25,
-    player.position.z + 0.35 * attackDir(server),
-  );
+  ball.position = serveBallPosition(snapshot);
   ball.velocity = vec();
   ball.lastHitBy = null;
   ball.bouncesSinceHit = 0;
   ball.dead = false;
+  ball.spin = 0;
+  ball.isServe = false;
+  ball.netCord = false;
+  ball.rallyHits = 0;
 }
 
-/** Reset both players and the ball for a fresh point, keeping the score. */
+/** Reset both players and the ball for a fresh point (or a replayed serve). */
 function resetForNextPoint(snapshot: GameSnapshot): void {
-  const server = snapshot.match.server;
-  snapshot.players[0].position = spawnPosition(0, server === 0);
-  snapshot.players[1].position = spawnPosition(1, server === 1);
-  snapshot.players[0].velocity = vec();
-  snapshot.players[1].velocity = vec();
-  snapshot.players[0].swingCooldown = 0;
-  snapshot.players[1].swingCooldown = 0;
+  for (const side of [0, 1] as PlayerSide[]) {
+    const player = snapshot.players[side];
+    player.position = spawnPosition(snapshot, side);
+    player.velocity = vec();
+    player.swingCooldown = 0;
+  }
   snapshot.match.phase = 'serving';
   snapshot.match.reason = null;
+  snapshot.match.replay = null;
   placeBallForServe(snapshot);
 }
 
 export function resetMatch(snapshot: GameSnapshot): void {
-  snapshot.match.scores = [0, 0];
-  snapshot.match.games = [0, 0];
-  snapshot.match.server = 0;
-  snapshot.match.winner = null;
-  snapshot.match.lastPointWinner = null;
-  snapshot.match.resetTimer = 0;
+  snapshot.match = freshMatch();
+  snapshot.stats = [{ ...EMPTY_STATS }, { ...EMPTY_STATS }];
+  snapshot.players[0].stamina = 1;
+  snapshot.players[1].stamina = 1;
   resetForNextPoint(snapshot);
 }
 
+/** Replace the rules (between matches). */
+export function setConfig(snapshot: GameSnapshot, config: MatchConfig): void {
+  snapshot.config = sanitizeConfig(config);
+}
+
+// --- Scoring -------------------------------------------------------------------
 
 function awardPoint(
   snapshot: GameSnapshot,
@@ -134,64 +239,136 @@ function awardPoint(
   // bounces twice on the very tick it leaves the court).
   if (match.phase !== 'rally' && match.phase !== 'serving') return;
 
+  const loser = other(winner);
+  const ball = snapshot.ball;
+  const stats = snapshot.stats;
+  stats[winner].pointsWon += 1;
+  const rally = ball.rallyHits;
+  for (const s of stats) s.longestRally = Math.max(s.longestRally, rally);
+  if (reason === 'double-bounce' || reason === 'winner') {
+    stats[winner].winners += 1;
+    if (rally === 1 && match.server === winner) stats[winner].aces += 1;
+  } else if ((reason === 'out' || reason === 'net') && rally > 1) {
+    stats[loser].errors += 1;
+  }
+
   match.scores[winner] += 1;
   match.lastPointWinner = winner;
   match.reason = reason;
-  snapshot.ball.dead = true;
+  match.serveNumber = 1;
+  match.replay = null;
+  ball.dead = true;
 
-  /*
-   * Tennis scoring. A game needs four points and a two-point lead; until then
-   * the score may go to deuce and advantage and back any number of times.
-   * The 'score' event carries the points as they stand after this point, so
-   * the umpire can call "Deuce!" or "Advantage"; on a game point it carries
-   * the winning count, followed by a 'game' event.
-   */
-  const gameWon = wonGame(match.scores, winner);
-  if (!gameWon) normaliseDeuce(match.scores);
-  events.push({ type: 'score', scores: [...match.scores] as [number, number], server: match.server });
+  const format = snapshot.config.format;
+  const wasTiebreak = match.tiebreak;
+  const gameWon = wasTiebreak
+    ? wonTiebreak(match.scores, winner, format.tiebreakPoints)
+    : wonGame(match.scores, winner);
+  if (!gameWon && !wasTiebreak) normaliseDeuce(match.scores);
+  events.push({
+    type: 'score',
+    scores: [...match.scores] as [number, number],
+    server: match.server,
+    tiebreak: wasTiebreak,
+  });
 
-  if (gameWon) {
-    match.games[winner] += 1;
-    match.scores = [0, 0];
-    events.push({ type: 'game', winner, games: [...match.games] as [number, number] });
+  if (!gameWon) {
+    // In a tie-break the serve changes every two points.
+    if (wasTiebreak) match.server = tiebreakServer(match.scores, match.tiebreakStarter);
+    match.phase = 'point-over';
+    match.resetTimer = MATCH.pointResetDelay;
+    return;
+  }
 
-    if (match.games[winner] >= MATCH.gamesToWin) {
+  match.games[winner] += 1;
+  match.scores = [0, 0];
+  match.tiebreak = false;
+  events.push({ type: 'game', winner, games: [...match.games] as [number, number] });
+
+  // A breather between games.
+  for (const p of snapshot.players) p.stamina = Math.min(1, p.stamina + 0.08);
+
+  // The player who received first in a tie-break serves the next game;
+  // otherwise the serve simply alternates game by game.
+  match.server = wasTiebreak ? other(match.tiebreakStarter) : other(match.server);
+
+  if (wasTiebreak || wonSet(match.games, winner, format)) {
+    const setScore = [...match.games] as [number, number];
+    match.setScores.push(setScore);
+    match.sets[winner] += 1;
+    match.games = [0, 0];
+    events.push({ type: 'set', winner, sets: [...match.sets] as [number, number], setScore });
+    if (match.sets[winner] >= format.setsToWin) {
       match.phase = 'match-over';
       match.winner = winner;
       events.push({ type: 'match-over', winner });
       return;
     }
-    // As in real tennis, one player serves a whole game and the serve
-    // alternates game by game.
-    match.server = match.server === 0 ? 1 : 0;
+  } else if (tiebreakDue(match.games, format)) {
+    match.tiebreak = true;
+    match.tiebreakStarter = match.server;
   }
 
   match.phase = 'point-over';
   match.resetTimer = MATCH.pointResetDelay;
 }
 
+/** A serve missed the box (or hit the net). A second miss is a double fault. */
+function fault(snapshot: GameSnapshot, events: GameEvent[]): void {
+  const match = snapshot.match;
+  if (match.phase !== 'rally') return;
+  const server = match.server;
+  const second = match.serveNumber === 2;
+  events.push({ type: 'fault', side: server, second });
+  snapshot.ball.dead = true;
+  if (second) {
+    snapshot.stats[server].doubleFaults += 1;
+    awardPoint(snapshot, other(server), 'double-fault', events);
+    return;
+  }
+  match.serveNumber = 2;
+  match.phase = 'point-over';
+  match.replay = 'fault';
+  match.resetTimer = MATCH.replayDelay;
+}
+
+/** The serve clipped the net and landed in: play that serve again. */
+function letServe(snapshot: GameSnapshot, events: GameEvent[]): void {
+  const match = snapshot.match;
+  if (match.phase !== 'rally') return;
+  events.push({ type: 'let' });
+  snapshot.ball.dead = true;
+  if (match.serveNumber === 1) snapshot.stats[match.server].firstServes -= 1;
+  match.phase = 'point-over';
+  match.replay = 'let';
+  match.resetTimer = MATCH.replayDelay;
+}
+
+// --- Players -------------------------------------------------------------------
+
 /** Clamp a player inside the playfield (court plus runoff, own half only). */
 function clampToOwnHalf(position: Vec3, side: PlayerSide): void {
   const limitX = COURT.halfWidth + COURT.runoffX;
   const maxZ = COURT.halfLength + COURT.runoffZ;
-  position.x = Math.max(-limitX, Math.min(limitX, position.x));
+  position.x = clamp(position.x, -limitX, limitX);
 
   // Players may serve-and-volley but cannot stand on top of the net, which
   // would otherwise be a dominant (and silly) camping strategy.
   if (side === 0) {
-    position.z = Math.max(-maxZ, Math.min(-PLAYER.netKeepout, position.z));
+    position.z = clamp(position.z, -maxZ, -PLAYER.netKeepout);
   } else {
-    position.z = Math.max(PLAYER.netKeepout, Math.min(maxZ, position.z));
+    position.z = clamp(position.z, PLAYER.netKeepout, maxZ);
   }
 }
 
 /**
  * The serving rule: until the serve is struck, the server may not step over
- * their baseline into the court (a foot fault in real tennis). They can still
- * move sideways and further back. Applied in both `step` and `predictPlayer`,
- * or a guest's predicted server would walk in and then snap back.
+ * their baseline into the court (a foot fault in real tennis), and must stay
+ * between the centre mark and the sideline on the correct half. Applied in
+ * both `step` and `predictPlayer`, or a guest's predicted server would walk
+ * in and then snap back.
  */
-function keepServerBehindBaseline(snapshot: GameSnapshot, side: PlayerSide): void {
+function keepServerInPlace(snapshot: GameSnapshot, side: PlayerSide): void {
   if (snapshot.match.phase !== 'serving' || snapshot.match.server !== side) return;
   const player = snapshot.players[side];
   // Distance from the net toward this player's own end; must stay >= baseline.
@@ -202,23 +379,40 @@ function keepServerBehindBaseline(snapshot: GameSnapshot, side: PlayerSide): voi
     // and lurch forward the instant the serve is hit.
     if (defendDir(side) * player.velocity.z < 0) player.velocity.z = 0;
   }
+  const half = serverHalf(snapshot);
+  if (half !== 0) {
+    const along = clamp(half * player.position.x, 0.3, COURT.halfWidth - 0.2);
+    player.position.x = half * along;
+  }
 }
 
-function stepPlayer(player: PlayerState, input: PlayerInput, side: PlayerSide, dt: number): void {
-  // Normalise so diagonals are not faster than the axes.
-  let dx = input.moveX;
-  let dz = input.moveZ;
+function shotOf(input: PlayerInput): ShotType {
+  return isShotType(input.shot) ? input.shot : 'topspin';
+}
+
+function stepPlayer(snapshot: GameSnapshot, side: PlayerSide, input: PlayerInput, dt: number): void {
+  const player = snapshot.players[side];
+  const attrs = snapshot.config.attributes[side];
+  const surface = SURFACE_INFO[snapshot.config.surface] ?? SURFACE_INFO.hard;
+
+  // Normalise so diagonals are not faster than the axes. Non-finite input
+  // (a malformed packet) counts as standing still.
+  let dx = Number.isFinite(input.moveX) ? input.moveX : 0;
+  let dz = Number.isFinite(input.moveZ) ? input.moveZ : 0;
   const magnitude = Math.hypot(dx, dz);
   if (magnitude > 1) {
     dx /= magnitude;
     dz /= magnitude;
   }
 
-  const targetVx = dx * PLAYER.moveSpeed;
-  const targetVz = dz * PLAYER.moveSpeed;
+  // Speed attribute and tiredness both shape the top speed.
+  const topSpeed =
+    PLAYER.moveSpeed * (1 + 0.12 * attributeFactor(attrs.speed)) * (0.85 + 0.15 * player.stamina);
+  const targetVx = dx * topSpeed;
+  const targetVz = dz * topSpeed;
   // Exponential approach to the target velocity: smooth to watch, and framerate
-  // independent in a way that a plain lerp is not.
-  const blend = 1 - Math.exp(-PLAYER.acceleration * dt);
+  // independent in a way that a plain lerp is not. Clay is slippery.
+  const blend = 1 - Math.exp(-PLAYER.acceleration * surface.grip * dt);
   player.velocity.x += (targetVx - player.velocity.x) * blend;
   player.velocity.z += (targetVz - player.velocity.z) * blend;
 
@@ -226,12 +420,27 @@ function stepPlayer(player: PlayerState, input: PlayerInput, side: PlayerSide, d
   player.position.z += player.velocity.z * dt;
   clampToOwnHalf(player.position, side);
 
-  player.charge = input.charge;
-  player.aim = { x: input.aimX, z: input.aimZ };
+  // Running during a rally tires you; any pause recovers.
+  if (snapshot.match.phase === 'rally') {
+    const effort = Math.hypot(player.velocity.x, player.velocity.z) / PLAYER.moveSpeed;
+    const drain = effort * effort * 0.028 * (1 - 0.45 * attributeFactor(attrs.stamina));
+    player.stamina = Math.max(0, player.stamina - drain * dt);
+  } else {
+    player.stamina = Math.min(1, player.stamina + 0.05 * dt);
+  }
+
+  player.charge = clamp(Number.isFinite(input.charge) ? input.charge : 0, 0, 1);
+  player.aim = {
+    x: Number.isFinite(input.aimX) ? input.aimX : 0,
+    z: Number.isFinite(input.aimZ) ? input.aimZ : 0,
+  };
+  player.shot = shotOf(input);
 
   if (player.swingCooldown > 0) player.swingCooldown -= dt;
   if (player.swingTimer > 0) player.swingTimer -= dt;
 }
+
+// --- Ball flight ---------------------------------------------------------------
 
 /**
  * Launch the ball from `from` so that it lands on (targetX, targetZ).
@@ -242,7 +451,9 @@ function stepPlayer(player: PlayerState, input: PlayerInput, side: PlayerSide, d
  * is where it lands — which matters because the player chooses the target.
  *
  * `speed` therefore controls *how hard and flat* the shot is, not how far it
- * goes: a faster shot has a shorter flight time and a flatter arc.
+ * goes: a faster shot has a shorter flight time and a flatter arc. `gravity`
+ * is the spin-adjusted gravity the ball will actually fly under, and
+ * `netMargin` how far above the tape it must pass.
  */
 function launchBall(
   ball: BallState,
@@ -250,6 +461,8 @@ function launchBall(
   targetX: number,
   targetZ: number,
   speed: number,
+  gravity: number,
+  netMargin: number,
 ): void {
   const dx = targetX - from.x;
   const dz = targetZ - from.z;
@@ -270,7 +483,7 @@ function launchBall(
 
   // Solve y: from.y + vy*t + 0.5*g*t^2 = ground  =>  vy = (ground - from.y - 0.5*g*t^2) / t
   const ground = PHYSICS.ballRadius;
-  let vy = (ground - from.y - 0.5 * PHYSICS.gravity * flightTime * flightTime) / flightTime;
+  let vy = (ground - from.y - 0.5 * gravity * flightTime * flightTime) / flightTime;
 
   // The solved arc can be too flat to clear the net — typically a short target
   // struck from deep, where the net sits late in the flight and the ball is
@@ -282,7 +495,7 @@ function launchBall(
   // lands on the target. Clearing the net wins over keeping the shot fast, so
   // a short target becomes a loopier drop shot instead of a netted drive.
   if (from.z * targetZ < 0) {
-    const clearance = NET.height + PHYSICS.ballRadius + 0.25;
+    const clearance = NET.height + PHYSICS.ballRadius + netMargin;
     const netFraction = Math.abs(from.z) / Math.abs(targetZ - from.z);
 
     // Raising vy to clear the net makes the ball land later, which moves the
@@ -291,16 +504,16 @@ function launchBall(
     // converges quickly; each pass lifts the arc and re-times the landing.
     for (let attempt = 0; attempt < 24; attempt++) {
       const tNet = flightTime * netFraction;
-      const heightAtNet = from.y + vy * tNet + 0.5 * PHYSICS.gravity * tNet * tNet;
+      const heightAtNet = from.y + vy * tNet + 0.5 * gravity * tNet * tNet;
       if (heightAtNet >= clearance) break;
 
       // Lift enough to clear the net at the crossing time, with a little extra
       // each pass so the iteration makes progress rather than creeping.
-      vy = (clearance - from.y - 0.5 * PHYSICS.gravity * tNet * tNet) / tNet + 0.35;
+      vy = (clearance - from.y - 0.5 * gravity * tNet * tNet) / tNet + 0.35;
 
       // Re-time the landing for the new arc: positive root of
       // from.y + vy*t + 0.5*g*t^2 = ground.
-      const a = 0.5 * PHYSICS.gravity;
+      const a = 0.5 * gravity;
       const discriminant = vy * vy - 4 * a * (from.y - ground);
       if (discriminant <= 0) break;
       const landingTime = (-vy - Math.sqrt(discriminant)) / (2 * a);
@@ -319,6 +532,34 @@ function launchBall(
   ball.velocity.y = vy;
 }
 
+/**
+ * Launch a lob: a high arc peaking at `apex` metres, landing on the target.
+ * Solved from the apex instead of the speed, since a lob is defined by height.
+ */
+function launchLob(
+  ball: BallState,
+  from: Vec3,
+  targetX: number,
+  targetZ: number,
+  apex: number,
+  gravity: number,
+): void {
+  const g = -gravity;
+  const ground = PHYSICS.ballRadius;
+  const peak = Math.max(from.y + 0.8, apex);
+  const vy = Math.sqrt(2 * g * (peak - from.y));
+  const flightTime = (vy + Math.sqrt(vy * vy + 2 * g * (from.y - ground))) / g;
+  const dx = targetX - from.x;
+  const dz = targetZ - from.z;
+  const distance = Math.max(0.5, Math.hypot(dx, dz));
+  const k = PHYSICS.airDrag;
+  const reach = (1 - Math.exp(-k * flightTime)) / k;
+  const horizontal = distance / reach;
+  ball.velocity.x = (dx / distance) * horizontal;
+  ball.velocity.z = (dz / distance) * horizontal;
+  ball.velocity.y = vy;
+}
+
 /** Clamp an aim point to somewhere inside the opponent's half. */
 export function clampAim(
   aimX: number,
@@ -326,7 +567,7 @@ export function clampAim(
   side: PlayerSide,
 ): { x: number; z: number } {
   const dir = attackDir(side);
-  const x = Math.max(-COURT.halfWidth + 0.2, Math.min(COURT.halfWidth - 0.2, aimX));
+  const x = clamp(aimX, -COURT.halfWidth + 0.2, COURT.halfWidth - 0.2);
   /*
    * Keep the target on the far side of the net and inside the baseline.
    *
@@ -346,9 +587,60 @@ export function clampAim(
    * here used to mirror it instead, so pulling the mouse back toward yourself
    * sent the marker deeper into the far court, the opposite of the hand.
    */
-  const depth = Math.max(minZ, Math.min(maxZ, dir * aimZ));
+  const depth = clamp(dir * aimZ, minZ, maxZ);
   return { x, z: dir * depth };
 }
+
+/**
+ * Clamp a serve's aim into the service box it must land in: the box
+ * diagonally across from the half the server stands in.
+ */
+function clampServeAim(snapshot: GameSnapshot, aimX: number, aimZ: number): { x: number; z: number } {
+  const side = snapshot.match.server;
+  const boxHalf = -serverHalf(snapshot);
+  const dir = attackDir(side);
+  const along = clamp(boxHalf * aimX, 0.3, COURT.halfWidth - 0.25);
+  const depth = clamp(dir * aimZ, 2.2, COURT.serviceLine - 0.25);
+  return { x: boxHalf * along, z: dir * depth };
+}
+
+/**
+ * Where a shot from this side aimed at (x, z) is actually headed before any
+ * error: a serve into the service box, anything else into the court. The aim
+ * marker draws this.
+ */
+export function legalAim(
+  snapshot: GameSnapshot,
+  side: PlayerSide,
+  aimX: number,
+  aimZ: number,
+): { x: number; z: number } {
+  const m = snapshot.match;
+  if (m.phase === 'serving' && m.server === side && serveRules(snapshot)) {
+    return clampServeAim(snapshot, aimX, aimZ);
+  }
+  return clampAim(aimX, aimZ, side);
+}
+
+/**
+ * The X half (+1 or -1) of the service box the coming serve must land in, or
+ * 0 when serve rules are off. The AI aims with it and receivers shade to it.
+ */
+export function serviceBoxHalf(snapshot: GameSnapshot): number {
+  return -serverHalf(snapshot);
+}
+
+/** Did a serve land in the box it was aimed at? Lines are in. */
+function inServiceBox(snapshot: GameSnapshot, position: Vec3): boolean {
+  const server = snapshot.match.server;
+  const boxHalf = -serverHalf(snapshot);
+  const tol = COURT.lineWidth / 2 + PHYSICS.ballRadius * 0.5;
+  const depth = attackDir(server) * position.z;
+  const along = boxHalf * position.x;
+  return depth > 0 && depth <= COURT.serviceLine + tol && along >= -tol && along <= COURT.halfWidth + tol;
+}
+
+// --- Striking ------------------------------------------------------------------
 
 /**
  * Can this player's racket reach the ball right now?
@@ -358,7 +650,9 @@ export function clampAim(
  * shrinking as the ball climbs, so a player has to actually be under a high
  * ball rather than swatting anything that drifts overhead.
  */
-function canReachBall(player: PlayerState, ball: BallState, side: PlayerSide): boolean {
+function canReachBall(snapshot: GameSnapshot, side: PlayerSide): boolean {
+  const player = snapshot.players[side];
+  const ball = snapshot.ball;
   if (ball.position.y > PLAYER.maxHitHeight) return false;
 
   // The ball must be travelling toward this player's side. This stops a player
@@ -378,11 +672,13 @@ function canReachBall(player: PlayerState, ball: BallState, side: PlayerSide): b
   const horizontal = Math.hypot(dx, dz);
 
   // Reach shrinks with height: at racket height you get the full reach, at the
-  // maximum hittable height you get roughly half.
+  // maximum hittable height you get roughly half. Quick reflexes stretch it.
+  const attrs = snapshot.config.attributes[side];
   const racketHeight = 1.1;
   const heightExcess = Math.max(0, ball.position.y - racketHeight);
   const heightPenalty = heightExcess / (PLAYER.maxHitHeight - racketHeight);
-  const effectiveReach = PLAYER.reach * (1 - 0.5 * heightPenalty);
+  const effectiveReach =
+    PLAYER.reach * (1 + 0.06 * attributeFactor(attrs.reflexes)) * (1 - 0.5 * heightPenalty);
 
   if (horizontal > effectiveReach) return false;
 
@@ -392,11 +688,83 @@ function canReachBall(player: PlayerState, ball: BallState, side: PlayerSide): b
   return defendDir(side) * ball.position.z >= 0;
 }
 
+/**
+ * How well a strike is timed, 0..1. A ball met at a comfortable distance from
+ * the body, at a comfortable height and out in front is a clean strike; one
+ * at full stretch, at the shoe tops or already behind the player is a mishit.
+ */
+function contactQuality(snapshot: GameSnapshot, side: PlayerSide): number {
+  const player = snapshot.players[side];
+  const ball = snapshot.ball;
+  const attrs = snapshot.config.attributes[side];
+  const dx = ball.position.x - player.position.x;
+  const dz = ball.position.z - player.position.z;
+  const horizontal = Math.hypot(dx, dz);
+  const tolerance = 1 + 0.25 * attributeFactor(attrs.reflexes);
+
+  const distanceScore = 1 - clamp(Math.abs(horizontal - 0.95) / (1.25 * tolerance), 0, 1);
+  const y = ball.position.y;
+  const heightScore =
+    y > 2.0 ? 0.85 : y >= 0.6 && y <= 1.7 ? 1 : 1 - clamp((y < 0.6 ? (0.6 - y) * 1.6 : y - 1.7) / 1.1, 0, 1);
+  const inFront = attackDir(side) * dz;
+  const lateScore = inFront >= -0.3 ? 1 : 1 - clamp((-0.3 - inFront) / (1.2 * tolerance), 0, 1);
+
+  // A fast ball is harder to time cleanly; quick reflexes soften that.
+  const pace = Math.hypot(ball.velocity.x, ball.velocity.z);
+  const pacePenalty = clamp((pace - 11) / 30, 0, 0.35) * (1 - 0.4 * attributeFactor(attrs.reflexes));
+
+  // Hitting on the run is harder than hitting set: being moved costs control.
+  const running = Math.hypot(player.velocity.x, player.velocity.z) / PLAYER.moveSpeed;
+  const runPenalty = 0.22 * clamp(running, 0, 1) * (1 - 0.3 * attributeFactor(attrs.consistency));
+
+  return clamp(0.5 * distanceScore + 0.2 * heightScore + 0.3 * lateScore - pacePenalty - runPenalty, 0, 1);
+}
+
+/** The distance from the body at which a ball is struck most cleanly. */
+export const IDEAL_CONTACT = 0.95;
+
+/**
+ * When the auto-swing fires. Not the moment the ball comes into reach: that
+ * is at full stretch, a poor contact, and it would leave no window for a
+ * deliberate, well-timed click. It waits for the ball's closest approach (or
+ * the ideal contact distance), so a player who clicks earlier at the right
+ * moment always gets their own shot in first.
+ */
+function autoSwingMoment(snapshot: GameSnapshot, side: PlayerSide): boolean {
+  const p = snapshot.players[side];
+  const b = snapshot.ball;
+  const d = Math.hypot(b.position.x - p.position.x, b.position.z - p.position.z);
+  if (d <= IDEAL_CONTACT) return true;
+  const nx = b.position.x + b.velocity.x * TICK - (p.position.x + p.velocity.x * TICK);
+  const nz = b.position.z + b.velocity.z * TICK - (p.position.z + p.velocity.z * TICK);
+  if (Math.hypot(nx, nz) >= d) return true;
+  // About to bounce a second time: take it now or lose the point.
+  return b.position.y < 0.4 && b.velocity.y < 0;
+}
+
+/** Forehand when the ball is on the player's right (everyone is right-handed). */
+function isForehand(snapshot: GameSnapshot, side: PlayerSide): boolean {
+  const dx = snapshot.ball.position.x - snapshot.players[side].position.x;
+  return dx * rightDir(side) >= 0;
+}
+
+/**
+ * Shot error, in metres of standard deviation on the landing spot. Points in
+ * this game can only end when someone misses or cannot reach the ball, so
+ * error is what ends rallies: too little and two good players rally forever,
+ * too much and nothing lands. `mishit` is the extra error of a badly timed
+ * strike over a perfect one. Tuned with test/match.check.ts.
+ */
+const SHOT_ERROR = { base: 0.34, mishit: 1.5 };
+
+const SMASH_SPEC: ShotSpec = { label: 'Smash', speed: 1.3, spin: 0.1, netMargin: 0.1, scatter: 0.9 };
+
 function trySwing(
   snapshot: GameSnapshot,
   side: PlayerSide,
   input: PlayerInput,
   events: GameEvent[],
+  deliberate: boolean,
 ): void {
   const player = snapshot.players[side];
   const ball = snapshot.ball;
@@ -407,18 +775,88 @@ function trySwing(
   // You cannot hit your own shot back.
   if (ball.lastHitBy === side) return;
 
-  if (!canReachBall(player, ball, side)) return;
+  // A serve must bounce in the box before it can be returned.
+  if (ball.isServe) return;
 
-  const aim = clampAim(input.aimX, input.aimZ, side);
-  const power = SHOT.basePower + (SHOT.maxPower - SHOT.basePower) * Math.min(1, input.charge);
+  if (!canReachBall(snapshot, side)) return;
 
-  launchBall(ball, ball.position, aim.x, aim.z, power);
+  const attrs = snapshot.config.attributes[side];
+  const volley = ball.bouncesSinceHit === 0;
+  const smash = volley && ball.position.y > 2.0 && deliberate;
+  const type = shotOf(input);
+  const forehand = isForehand(snapshot, side);
+  const wing = attributeFactor(forehand ? attrs.forehand : attrs.backhand);
+
+  /*
+   * Timing. A deliberate click is judged on its contact; the auto-swing is a
+   * safety net, so it is capped below a good click and loses half the charge.
+   * Positioning still matters for it: a well-placed player auto-swings cleaner.
+   */
+  let quality = contactQuality(snapshot, side);
+  let charge = clamp(Number.isFinite(input.charge) ? input.charge : 0, 0, 1);
+  if (!deliberate) {
+    quality = Math.min(quality * 0.85, 0.6 + 0.15 * attributeFactor(attrs.consistency));
+    charge *= 0.5;
+  }
+
+  const spec = smash ? SMASH_SPEC : SHOT_SPECS[type];
+  let speed = SHOT.basePower + (SHOT.maxPower - SHOT.basePower) * charge;
+  speed *= 1 + 0.08 * attributeFactor(attrs.power) + 0.04 * wing;
+  speed *= spec.speed;
+  // A clean strike carries more pace; a mishit loses some.
+  speed *= 0.82 + 0.22 * quality;
+
+  let aim = clampAim(input.aimX, input.aimZ, side);
+  const dir = attackDir(side);
+  if (type === 'drop' && !smash) {
+    // A drop shot only goes short: keep it in front of the service line.
+    const minZ = PLAYER.netKeepout - PLAYER.netReach + 0.25;
+    aim = { x: aim.x, z: dir * clamp(dir * aim.z, minZ, COURT.serviceLine * 0.6) };
+  }
+  // The auto-swing plays safe, pulling the ball in from the lines.
+  if (!deliberate) aim = { x: aim.x * 0.75, z: aim.z };
+
+  if (snapshot.config.shotError) {
+    let sigma = SHOT_ERROR.base + SHOT_ERROR.mishit * Math.pow(1 - quality, 1.3);
+    sigma *= spec.scatter;
+    sigma *= 1 + 0.5 * charge;
+    sigma *= 1 - 0.3 * attributeFactor(attrs.accuracy);
+    sigma *= 1 - 0.15 * wing;
+    sigma *= 1 - 0.15 * attributeFactor(attrs.consistency);
+    sigma *= 1 + 0.6 * (1 - player.stamina);
+    if (volley) sigma *= 1 - 0.3 * attributeFactor(attrs.volley);
+    aim = {
+      x: aim.x + gaussian(snapshot) * sigma,
+      z: aim.z + dir * gaussian(snapshot) * sigma * 1.3,
+    };
+  }
+
+  const gravity = gravityFor(spec.spin);
+  if (type === 'lob' && !smash) {
+    // A charged lob is lower and faster (an attacking lob); uncharged floats high.
+    launchLob(ball, ball.position, aim.x, aim.z, 6.4 - 2 * charge, gravity);
+  } else {
+    launchBall(ball, ball.position, aim.x, aim.z, speed, gravity, spec.netMargin);
+  }
+  ball.spin = spec.spin;
   ball.lastHitBy = side;
   ball.bouncesSinceHit = 0;
+  ball.isServe = false;
+  ball.netCord = false;
+  ball.rallyHits += 1;
 
   player.swingCooldown = PLAYER.swingCooldown;
   player.swingTimer = 0.22;
-  events.push({ type: 'hit', side, power: Math.min(1, input.charge) });
+  player.stamina = Math.max(0, player.stamina - (0.004 + 0.01 * charge));
+  if (quality >= PERFECT_QUALITY) snapshot.stats[side].perfectShots += 1;
+
+  events.push({
+    type: 'hit',
+    side,
+    power: charge,
+    quality,
+    shot: smash ? 'smash' : volley && type !== 'lob' && type !== 'drop' ? 'volley' : type,
+  });
 }
 
 function serve(
@@ -429,18 +867,43 @@ function serve(
 ): void {
   const ball = snapshot.ball;
   const player = snapshot.players[side];
-  const aim = clampAim(input.aimX, input.aimZ, side);
-  const power = SHOT.servePower + (SHOT.maxPower - SHOT.servePower) * Math.min(1, input.charge);
+  const attrs = snapshot.config.attributes[side];
+  const rules = serveRules(snapshot);
+  const type = shotOf(input);
+  // Plain click is the safe kick serve; flat is the big one; slice swings.
+  const spec = type === 'flat' ? SERVE_SPECS.flat : type === 'slice' ? SERVE_SPECS.slice : SERVE_SPECS.topspin;
+  const charge = clamp(Number.isFinite(input.charge) ? input.charge : 0, 0, 1);
+  const serveF = attributeFactor(attrs.serve);
 
-  launchBall(ball, ball.position, aim.x, aim.z, power);
+  let speed = SHOT.servePower + (SHOT.maxPower - SHOT.servePower) * charge;
+  speed *= (1 + 0.08 * serveF) * spec.speed;
+
+  let aim = rules ? clampServeAim(snapshot, input.aimX, input.aimZ) : clampAim(input.aimX, input.aimZ, side);
+  if (snapshot.config.shotError) {
+    let sigma = (0.2 + 0.55 * Math.pow(charge, 1.3)) * spec.scatter;
+    sigma *= 1 - 0.35 * serveF;
+    sigma *= 1 + 0.4 * (1 - player.stamina);
+    aim = {
+      x: aim.x + gaussian(snapshot) * sigma,
+      z: aim.z + attackDir(side) * gaussian(snapshot) * sigma * 1.2,
+    };
+  }
+
+  launchBall(ball, ball.position, aim.x, aim.z, speed, gravityFor(spec.spin), spec.netMargin);
+  ball.spin = spec.spin;
   ball.lastHitBy = side;
   ball.bouncesSinceHit = 0;
   ball.dead = false;
+  ball.isServe = rules;
+  ball.netCord = false;
+  ball.rallyHits = 1;
 
+  if (snapshot.match.serveNumber === 1) snapshot.stats[side].firstServes += 1;
   snapshot.match.phase = 'rally';
   player.swingCooldown = PLAYER.swingCooldown;
   player.swingTimer = 0.22;
-  events.push({ type: 'hit', side, power: Math.min(1, input.charge) });
+  player.stamina = Math.max(0, player.stamina - 0.006 * charge);
+  events.push({ type: 'hit', side, power: charge, quality: 1, shot: 'serve' });
 }
 
 /** Did the ball land inside the singles court? */
@@ -457,11 +920,11 @@ function stepBall(snapshot: GameSnapshot, dt: number, events: GameEvent[]): void
 
   const previousZ = ball.position.z;
 
-  // Air drag, then gravity.
+  // Air drag, then (spin-adjusted) gravity.
   const drag = Math.max(0, 1 - PHYSICS.airDrag * dt);
   ball.velocity.x *= drag;
   ball.velocity.z *= drag;
-  ball.velocity.y += PHYSICS.gravity * dt;
+  ball.velocity.y += gravityFor(ball.spin) * dt;
 
   ball.position.x += ball.velocity.x * dt;
   ball.position.y += ball.velocity.y * dt;
@@ -471,26 +934,40 @@ function stepBall(snapshot: GameSnapshot, dt: number, events: GameEvent[]): void
   // Detect the crossing rather than testing the current position, so a fast
   // ball cannot tunnel straight through the net between two ticks.
   const crossedNet = previousZ > 0 !== ball.position.z > 0;
-  if (crossedNet && ball.position.y < NET.height + PHYSICS.ballRadius) {
-    // Into the net: the striker loses the point.
+  const tape = NET.height + PHYSICS.ballRadius;
+  if (crossedNet && ball.position.y < tape - NET.cordBand) {
+    // Into the net: the striker loses the point (or, on a serve, it is a fault).
     const striker = ball.lastHitBy;
     ball.position.z = 0;
     ball.velocity.z *= -NET.clipDamping;
     ball.velocity.x *= NET.clipDamping;
     ball.velocity.y = Math.min(ball.velocity.y, 0);
     events.push({ type: 'net' });
-    if (striker !== null) {
-      awardPoint(snapshot, striker === 0 ? 1 : 0, 'net', events);
+    if (ball.isServe) {
+      fault(snapshot, events);
+    } else if (striker !== null) {
+      awardPoint(snapshot, other(striker), 'net', events);
     }
     return;
+  }
+  if (crossedNet && ball.position.y < tape) {
+    // Clipped the tape: the ball loses pace, pops up and dribbles over. In a
+    // rally it stays live; a serve that does this and lands in is a let.
+    ball.velocity.z *= 0.55;
+    ball.velocity.x *= 0.7;
+    ball.velocity.y = Math.abs(ball.velocity.y) * 0.3 + 0.6;
+    ball.position.y = tape;
+    ball.netCord = true;
   }
 
   // --- Ground ---
   if (ball.position.y - PHYSICS.ballRadius <= 0) {
     ball.position.y = PHYSICS.ballRadius;
-    ball.velocity.y = Math.abs(ball.velocity.y) * PHYSICS.bounceRestitution;
-    ball.velocity.x *= PHYSICS.bounceFriction;
-    ball.velocity.z *= PHYSICS.bounceFriction;
+    const bounce = bounceFor(snapshot.config.surface, ball.spin);
+    ball.velocity.y = Math.abs(ball.velocity.y) * bounce.restitution;
+    ball.velocity.x *= bounce.friction;
+    ball.velocity.z *= bounce.friction;
+    ball.spin *= SPIN_AFTER_BOUNCE;
     ball.bouncesSinceHit += 1;
     events.push({ type: 'bounce', position: { ...ball.position } });
 
@@ -498,17 +975,30 @@ function stepBall(snapshot: GameSnapshot, dt: number, events: GameEvent[]): void
     if (striker === null) return;
 
     if (ball.bouncesSinceHit === 1) {
+      if (ball.isServe) {
+        // A serve must land in the box diagonally across.
+        if (!inServiceBox(snapshot, ball.position)) {
+          events.push({ type: 'out' });
+          fault(snapshot, events);
+        } else if (ball.netCord) {
+          letServe(snapshot, events);
+        } else {
+          ball.isServe = false;
+          if (snapshot.match.serveNumber === 1) snapshot.stats[striker].firstServesIn += 1;
+        }
+        return;
+      }
       // First bounce decides in/out.
       if (!isInBounds(ball.position)) {
         events.push({ type: 'out' });
-        awardPoint(snapshot, striker === 0 ? 1 : 0, 'out', events);
+        awardPoint(snapshot, other(striker), 'out', events);
         return;
       }
       // Landing on the striker's own side means it never crossed: also out.
       const landedOnStrikerSide = defendDir(striker) * ball.position.z > 0;
       if (landedOnStrikerSide) {
         events.push({ type: 'out' });
-        awardPoint(snapshot, striker === 0 ? 1 : 0, 'out', events);
+        awardPoint(snapshot, other(striker), 'out', events);
       }
       return;
     }
@@ -519,17 +1009,23 @@ function stepBall(snapshot: GameSnapshot, dt: number, events: GameEvent[]): void
     }
   }
 
-  // Ball that sails far past the playfield without bouncing (e.g. a huge lob)
-  // is still out; catch it so play cannot stall.
+  // A ball that leaves the playfield. Before it has bounced it is out (or a
+  // fault); after a good bounce it is a winner nobody reached, which used to be
+  // scored against the striker however good the shot was.
   const farLimit = COURT.halfLength + COURT.runoffZ + 6;
   const wideLimit = COURT.halfWidth + COURT.runoffX + 6;
   if (Math.abs(ball.position.z) > farLimit || Math.abs(ball.position.x) > wideLimit) {
     const striker = ball.lastHitBy;
-    events.push({ type: 'out' });
-    if (striker !== null) {
-      awardPoint(snapshot, striker === 0 ? 1 : 0, 'out', events);
-    } else {
+    if (striker === null) {
       ball.dead = true;
+    } else if (ball.isServe) {
+      events.push({ type: 'out' });
+      fault(snapshot, events);
+    } else if (ball.bouncesSinceHit >= 1) {
+      awardPoint(snapshot, striker, 'winner', events);
+    } else {
+      events.push({ type: 'out' });
+      awardPoint(snapshot, other(striker), 'out', events);
     }
   }
 }
@@ -558,10 +1054,10 @@ export function step(
   snapshot.ackedSeq[0] = inputs[0].seq;
   snapshot.ackedSeq[1] = inputs[1].seq;
 
-  stepPlayer(snapshot.players[0], inputs[0], 0, dt);
-  stepPlayer(snapshot.players[1], inputs[1], 1, dt);
-  keepServerBehindBaseline(snapshot, 0);
-  keepServerBehindBaseline(snapshot, 1);
+  stepPlayer(snapshot, 0, inputs[0], dt);
+  stepPlayer(snapshot, 1, inputs[1], dt);
+  keepServerInPlace(snapshot, 0);
+  keepServerInPlace(snapshot, 1);
 
   if (match.phase === 'point-over') {
     match.resetTimer -= dt;
@@ -577,15 +1073,11 @@ export function step(
 
   if (match.phase === 'serving') {
     // The ball rides along with the server until they strike it.
-    const server = match.server;
-    const player = snapshot.players[server];
-    snapshot.ball.position.x = player.position.x + 0.5 * attackDir(server);
-    snapshot.ball.position.y = 1.25;
-    snapshot.ball.position.z = player.position.z + 0.35 * attackDir(server);
+    snapshot.ball.position = serveBallPosition(snapshot);
     snapshot.ball.velocity = vec();
 
-    if (inputs[server].shoot) {
-      serve(snapshot, server, inputs[server], events);
+    if (inputs[match.server].shoot) {
+      serve(snapshot, match.server, inputs[match.server], events);
     }
     snapshot.tick += 1;
     return events;
@@ -593,16 +1085,13 @@ export function step(
 
   // Rally: both players may swing, then the ball moves.
   for (const side of [0, 1] as PlayerSide[]) {
-    // A swing fires on click, or automatically when the ball is in range so a
-    // player never simply whiffs.
     const input = inputs[side];
-    const player = snapshot.players[side];
     const ball = snapshot.ball;
 
     // A click always attempts a swing (trySwing re-checks reach itself), so
     // the player can volley deliberately.
     if (input.shoot) {
-      trySwing(snapshot, side, input, events);
+      trySwing(snapshot, side, input, events, true);
       continue;
     }
 
@@ -610,10 +1099,11 @@ export function step(
     // fires once the ball has bounced and is at a comfortable hitting height.
     // Volleying straight out of the air has to be a deliberate click, which is
     // what stops two well-positioned players from rallying in mid-air forever.
+    // A serve still in the air cannot be returned until it has bounced in.
     const isGroundstroke = ball.bouncesSinceHit >= 1;
     const comfortableHeight = ball.position.y <= PLAYER.autoSwingHeight;
-    if (isGroundstroke && comfortableHeight && canReachBall(player, ball, side)) {
-      trySwing(snapshot, side, input, events);
+    if (isGroundstroke && comfortableHeight && canReachBall(snapshot, side) && autoSwingMoment(snapshot, side)) {
+      trySwing(snapshot, side, input, events, false);
     }
   }
 
@@ -642,6 +1132,6 @@ export function predictPlayer(
   dt: number = TICK,
 ): void {
   if (snapshot.paused) return;
-  stepPlayer(snapshot.players[side], input, side, dt);
-  keepServerBehindBaseline(snapshot, side);
+  stepPlayer(snapshot, side, input, dt);
+  keepServerInPlace(snapshot, side);
 }

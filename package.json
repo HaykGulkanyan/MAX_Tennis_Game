@@ -10,7 +10,8 @@
     "check:sim": "esbuild ./test/simulation.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/simcheck.mjs && node ./node_modules/.cache/simcheck.mjs",
     "preview": "vite preview",
     "check:guest": "esbuild ./test/guest.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/guestcheck.mjs && node ./node_modules/.cache/guestcheck.mjs",
-    "check": "npm run check:sim && npm run check:guest"
+    "check:match": "esbuild ./test/match.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/matchcheck.mjs && node ./node_modules/.cache/matchcheck.mjs",
+    "check": "npm run check:sim && npm run check:guest && npm run check:match"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.6",

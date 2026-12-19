@@ -12,6 +12,7 @@
  */
 
 import type { PlayerSide } from './types';
+import type { MatchFormat } from './rules';
 
 /** Points needed to win a game, before the two-point-lead rule. */
 export const POINTS_FOR_GAME = 4;
@@ -50,10 +51,60 @@ export function normaliseDeuce(points: [number, number]): void {
   }
 }
 
+/** Has this side won the tie-break? `target` points and two clear. */
+export function wonTiebreak(points: readonly [number, number], side: PlayerSide, target: number): boolean {
+  const mine = points[side];
+  const theirs = points[side === 0 ? 1 : 0];
+  return mine >= target && mine - theirs >= 2;
+}
+
+/**
+ * Has this side won the set on games alone (a tie-break win is handled by the
+ * caller)? `gamesPerSet` games, with a two-game lead when the format asks.
+ */
+export function wonSet(games: readonly [number, number], side: PlayerSide, format: MatchFormat): boolean {
+  const mine = games[side];
+  const theirs = games[side === 0 ? 1 : 0];
+  if (mine < format.gamesPerSet) return false;
+  return !format.winByTwo || mine - theirs >= 2;
+}
+
+/** Should the next game be a tie-break? */
+export function tiebreakDue(games: readonly [number, number], format: MatchFormat): boolean {
+  return (
+    format.winByTwo &&
+    format.tiebreak &&
+    games[0] === format.gamesPerSet &&
+    games[1] === format.gamesPerSet
+  );
+}
+
+/**
+ * Who serves the next tie-break point: the starter serves point 1, then the
+ * serve changes every two points (2-3 the other player, 4-5 the starter...).
+ */
+export function tiebreakServer(points: readonly [number, number], starter: PlayerSide): PlayerSide {
+  const total = points[0] + points[1];
+  const turn = Math.floor((total + 1) / 2);
+  return turn % 2 === 0 ? starter : starter === 0 ? 1 : 0;
+}
+
+/**
+ * Which half the next serve goes from: 'deuce' (the server's right) on an
+ * even number of points played in the game, 'ad' on an odd number.
+ */
+export function serveCourt(points: readonly [number, number]): 'deuce' | 'ad' {
+  return (points[0] + points[1]) % 2 === 0 ? 'deuce' : 'ad';
+}
+
 const LABELS = ['0', '15', '30', '40'];
 
-/** The scoreboard label for one side: 0, 15, 30, 40 or AD. */
-export function pointLabel(points: readonly [number, number], side: PlayerSide): string {
+/**
+ * The scoreboard label for one side: 0, 15, 30, 40 or AD; in a tie-break,
+ * the plain point count.
+ */
+export function pointLabel(points: readonly [number, number], side: PlayerSide, tiebreak = false): string {
+  if (tiebreak) return String(points[side]);
   const state = gameScore(points);
   if (state.kind === 'deuce') return '40';
   if (state.kind === 'advantage') return state.side === side ? 'AD' : '40';
@@ -63,7 +114,10 @@ export function pointLabel(points: readonly [number, number], side: PlayerSide):
 const SPOKEN = ['love', 'fifteen', 'thirty', 'forty'];
 const NUMBER_WORDS = [
   'love', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
+  'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen',
+  'eighteen', 'nineteen', 'twenty',
 ];
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth'];
 
 function capitalise(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -78,7 +132,17 @@ export function pointCall(
   points: readonly [number, number],
   server: PlayerSide,
   names: readonly [string, string],
+  tiebreak = false,
 ): string {
+  if (tiebreak) {
+    // Tie-breaks are called in plain numbers, server first: "Three, two."
+    const receiverSide: PlayerSide = server === 0 ? 1 : 0;
+    const a = points[server];
+    const b = points[receiverSide];
+    const word = (n: number) => (n === 0 ? 'zero' : gamesWord(n));
+    if (a === b) return `${capitalise(word(a))} all.`;
+    return `${capitalise(word(a))}, ${word(b)}.`;
+  }
   const state = gameScore(points);
   if (state.kind === 'deuce') return 'Deuce!';
   if (state.kind === 'advantage') return `Advantage, ${names[state.side]}!`;
@@ -110,6 +174,22 @@ export function gameCall(
   const low = Math.min(a, b);
   const verb = names[leader].toLowerCase() === 'you' ? 'lead' : 'leads';
   return `${opening} ${names[leader]} ${verb}, ${gamesWord(high)} ${high === 1 ? 'game' : 'games'} to ${gamesWord(low)}.`;
+}
+
+/**
+ * The call when a set is won but the match goes on:
+ * "Game and first set, Hayk. Six games to four."
+ */
+export function setCall(
+  winner: PlayerSide,
+  setNumber: number,
+  setScore: readonly [number, number],
+  names: readonly [string, string],
+): string {
+  const ordinal = ORDINALS[setNumber - 1] ?? `set ${setNumber}`;
+  const high = Math.max(setScore[0], setScore[1]);
+  const low = Math.min(setScore[0], setScore[1]);
+  return `Game and ${ordinal} set, ${names[winner]}. ${capitalise(gamesWord(high))} games to ${gamesWord(low)}.`;
 }
 
 /** The call at the end of the match. */

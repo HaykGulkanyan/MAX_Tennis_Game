@@ -28,6 +28,37 @@ import { DEFAULT_AVATAR, sanitizeProfile } from '../game/avatar';
 import type { Avatar } from '../game/avatar';
 import type { DirectoryStatus, RoomInfo } from '../net/directory';
 import type { Venue } from '../game/venues';
+import { EMPTY_STATS } from '../game/types';
+import type { SideStats } from '../game/types';
+import { isFormatId } from '../game/rules';
+import type { FormatId, ShotType, Surface } from '../game/rules';
+
+/**
+ * The parts of the match the HUD and end screen show beyond the basic score.
+ * Mirrored from the snapshot a few times a second, like `syncMatch`.
+ */
+export type MatchDetail = {
+  sets: [number, number];
+  setScores: [number, number][];
+  tiebreak: boolean;
+  serveNumber: 1 | 2;
+  /** Per side, 0..1, rounded so small changes do not re-render. */
+  stamina: [number, number];
+  stats: [SideStats, SideStats];
+  surface: Surface;
+  setsToWin: number;
+};
+
+export const EMPTY_DETAIL: MatchDetail = {
+  sets: [0, 0],
+  setScores: [],
+  tiebreak: false,
+  serveNumber: 1,
+  stamina: [1, 1],
+  stats: [{ ...EMPTY_STATS }, { ...EMPTY_STATS }],
+  surface: 'hard',
+  setsToWin: 1,
+};
 
 export type UiScreen =
   | 'menu'
@@ -94,6 +125,12 @@ export type StoreState = {
 
   /** Where the current (or next) match is played. */
   venue: Venue;
+  /** Match length for quick matches and hosted rooms. Remembered between visits. */
+  format: FormatId;
+  /** Sets, tie-break, serve number, stamina and stats of the current match. */
+  detail: MatchDetail;
+  /** The shot type this player's held keys select, for the HUD. */
+  shot: ShotType;
   /** The venue vote before a match. */
   vote: VoteState;
 
@@ -120,6 +157,9 @@ export type StoreState = {
   setRoomPublic: (roomPublic: boolean) => void;
   setJoinError: (joinError: string | null) => void;
   setVenue: (venue: Venue) => void;
+  setFormat: (format: FormatId) => void;
+  syncDetail: (detail: MatchDetail) => void;
+  setShot: (shot: ShotType) => void;
   setVote: (vote: Partial<VoteState>) => void;
   /** Mirror the parts of the match the HUD shows. Called at most a few Hz. */
   /**
@@ -176,6 +216,17 @@ function saveProfile(profile: PlayerProfile): void {
 }
 
 const UMPIRE_VOICE_KEY = 'maxtennis.umpireVoice';
+const FORMAT_KEY = 'maxtennis.format';
+
+function loadFormat(): FormatId {
+  try {
+    const saved = window.localStorage.getItem(FORMAT_KEY);
+    if (isFormatId(saved)) return saved;
+  } catch {
+    // Blocked storage: use the default.
+  }
+  return 'short';
+}
 
 /** Storage can be blocked (private mode, sandboxed frames); default to on. */
 function loadUmpireVoice(): boolean {
@@ -212,6 +263,9 @@ const initial = {
   roomPublic: true,
   joinError: null as string | null,
   venue: 'sydney' as Venue,
+  format: (typeof window === 'undefined' ? 'short' : loadFormat()) as FormatId,
+  detail: EMPTY_DETAIL,
+  shot: 'topspin' as ShotType,
   vote: { mode: 'solo', solo: null, votes: [null, null], deadline: null, result: null } as VoteState,
 };
 
@@ -261,6 +315,17 @@ export const useStore = create<StoreState>((set) => ({
   setRoomPublic: (roomPublic) => set({ roomPublic }),
   setJoinError: (joinError) => set({ joinError }),
   setVenue: (venue) => set({ venue }),
+  setFormat: (format) => {
+    try {
+      window.localStorage.setItem(FORMAT_KEY, format);
+    } catch {
+      // Not remembered, but still applies for this visit.
+    }
+    set({ format });
+  },
+  syncDetail: (detail) =>
+    set((s) => (JSON.stringify(s.detail) === JSON.stringify(detail) ? s : { detail })),
+  setShot: (shot) => set((s) => (s.shot === shot ? s : { shot })),
   setVote: (vote) => set((s) => ({ vote: { ...s.vote, ...vote } })),
   setScore: (scores, games) =>
     set((s) => ({
@@ -297,6 +362,7 @@ export const useStore = create<StoreState>((set) => ({
       profile: defaultProfile(),
       difficulty: s.difficulty,
       umpireVoice: s.umpireVoice,
+      format: s.format,
       rooms: s.rooms,
       onlineCount: s.onlineCount,
       directoryStatus: s.directoryStatus,
