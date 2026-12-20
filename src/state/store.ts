@@ -67,14 +67,21 @@ export type UiScreen =
   | 'vote'
   | 'lobby'
   | 'playing'
-  | 'match-over';
+  | 'match-over'
+  /** Career mode: character creator, hub, and the rewards after a match. */
+  | 'creator'
+  | 'career'
+  | 'rewards';
 
 /**
  * The pages of the main menu, which is a small site of its own. They switch in
  * place rather than through the address bar: the page URL doubles as the
  * invite link (?r=CODE), so it is kept clean.
  */
-export type MenuPage = 'home' | 'play' | 'players' | 'venues' | 'guide';
+export type MenuPage = 'home' | 'play' | 'players' | 'venues' | 'guide' | 'settings';
+
+/** Career match length: short sets (the default) or full-length ones. */
+export type StoryLength = 'short' | 'full';
 
 export type StoreState = {
   screen: UiScreen;
@@ -133,6 +140,14 @@ export type StoreState = {
   shot: ShotType;
   /** The venue vote before a match. */
   vote: VoteState;
+  /**
+   * Quick match line-up picked in the collection: roster ids, or null for
+   * your own player and the generic computer. Session-wide.
+   */
+  quickAs: string | null;
+  quickVs: string | null;
+  /** Career match length. Remembered between visits. */
+  storyLength: StoryLength;
 
   setScreen: (screen: UiScreen) => void;
   setMenuPage: (menuPage: MenuPage) => void;
@@ -161,6 +176,9 @@ export type StoreState = {
   syncDetail: (detail: MatchDetail) => void;
   setShot: (shot: ShotType) => void;
   setVote: (vote: Partial<VoteState>) => void;
+  setQuickAs: (id: string | null) => void;
+  setQuickVs: (id: string | null) => void;
+  setStoryLength: (length: StoryLength) => void;
   /** Mirror the parts of the match the HUD shows. Called at most a few Hz. */
   /**
    * Update the scoreboard the moment a point or game is won, rather than on
@@ -184,7 +202,7 @@ export type StoreState = {
 export type VoteState = {
   mode: 'solo' | 'online';
   /** What a solo vote leads into. */
-  solo: 'ai' | 'practice' | null;
+  solo: 'ai' | 'practice' | 'career' | null;
   /** Votes by side: [host or solo player, guest]. */
   votes: [Venue | null, Venue | null];
   /** When voting closes (this browser's clock), or null for no time limit. */
@@ -237,6 +255,15 @@ function loadUmpireVoice(): boolean {
   }
 }
 
+const STORY_LENGTH_KEY = 'maxtennis.storyLength';
+function loadStoryLength(): StoryLength {
+  try {
+    return window.localStorage.getItem(STORY_LENGTH_KEY) === 'full' ? 'full' : 'short';
+  } catch {
+    return 'short';
+  }
+}
+
 const initial = {
   screen: 'menu' as UiScreen,
   menuPage: 'home' as MenuPage,
@@ -267,6 +294,9 @@ const initial = {
   detail: EMPTY_DETAIL,
   shot: 'topspin' as ShotType,
   vote: { mode: 'solo', solo: null, votes: [null, null], deadline: null, result: null } as VoteState,
+  quickAs: null as string | null,
+  quickVs: null as string | null,
+  storyLength: (typeof window === 'undefined' ? 'short' : loadStoryLength()) as StoryLength,
 };
 
 export const useStore = create<StoreState>((set) => ({
@@ -327,6 +357,16 @@ export const useStore = create<StoreState>((set) => ({
     set((s) => (JSON.stringify(s.detail) === JSON.stringify(detail) ? s : { detail })),
   setShot: (shot) => set((s) => (s.shot === shot ? s : { shot })),
   setVote: (vote) => set((s) => ({ vote: { ...s.vote, ...vote } })),
+  setQuickAs: (quickAs) => set({ quickAs }),
+  setQuickVs: (quickVs) => set({ quickVs }),
+  setStoryLength: (storyLength) => {
+    try {
+      window.localStorage.setItem(STORY_LENGTH_KEY, storyLength);
+    } catch {
+      // Not remembered, but still applies for this visit.
+    }
+    set({ storyLength });
+  },
   setScore: (scores, games) =>
     set((s) => ({
       scores: [scores[0], scores[1]],
@@ -363,6 +403,10 @@ export const useStore = create<StoreState>((set) => ({
       difficulty: s.difficulty,
       umpireVoice: s.umpireVoice,
       format: s.format,
+      quickAs: s.quickAs,
+      quickVs: s.quickVs,
+      storyLength: s.storyLength,
+      cameraMode: s.cameraMode,
       rooms: s.rooms,
       onlineCount: s.onlineCount,
       directoryStatus: s.directoryStatus,

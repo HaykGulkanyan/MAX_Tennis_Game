@@ -184,6 +184,52 @@ Lessons worth keeping (each one cost a debugging round):
 Online matches always use equal attributes. Quick matches use the format picked
 on the Play page and the venue's surface.
 
+## Phase 2: character creation, attributes, XP, saves, collection
+
+New modules (all of `src/career/` is pure data and functions, tested headless
+by `test/career.check.ts`):
+
+- `career/career.ts` — the `Career` object and every rule that changes it:
+  `newCareer`, `sanitizeCareer` (repairs anything loaded, never throws),
+  `xpToNext`, `upgradeAttribute`, `applyMatchResult`, `applyUnlocks`, the shop
+  (`buyItem`, `equipRacket`, `wearOutfit`), achievements, `suggestOpponents`.
+- `career/roster.ts` — the 24 original players. `career/catalog.ts` —
+  nationalities, playstyles, rackets and outfits. `career/requirements.ts` —
+  one `Requirement` type for players, items and achievements, with `isMet`,
+  `progressToward` and `describe`.
+- `career/save.ts` — `SaveManager`: main key plus a backup of the previous
+  good save; load falls back to the backup and heals the main copy. Storage is
+  injected, so node checks use an in-memory map.
+- `career/useCareer.ts` — the zustand store. Every change goes through
+  `commit`, which saves, so nothing can change the career and forget to save.
+- `ui/career/` — creator, hub, rewards, the shared 3D `AvatarPreview` and
+  controls. `ui/site/PlayersPage.tsx` is now the collection,
+  `ui/site/SettingsPage.tsx` is new.
+- `ui/portraits.tsx` + `ui/portraitStore.ts` — one hidden canvas draws every
+  player picture the menus show, newest request first, cached per look. This
+  replaced the old webp player pictures, several of which were real-player
+  likenesses.
+
+A career match records itself in App.tsx's match-over effect, once
+(`careerRecorded`), so closing the page on the end screen still keeps the
+result. Quitting halfway records nothing. In development builds the two stores
+are on `window.__maxtennis` for browser tests.
+
+Lessons worth keeping:
+
+- **Scaling bones on top of an animation must not compound.** Torso and head
+  size multiply the chest and head bone scales after `mixer.update`. When no
+  clip writes those scales (a still preview), multiplying again every frame
+  grew the torso without limit. `PlayerModel` now divides last frame's factor
+  out before the update.
+- **The model streams in behind `Player`'s own Suspense.** A capture counted
+  from mount can fire before the first animation update and catch the bind
+  pose (a T-pose). The portrait studio counts frames only once the `head`
+  bone exists.
+- **Software rendering is slow.** In headless Chrome with SwiftShader a short
+  set takes over ten minutes and timers lag by seconds. Use a small window for
+  real matches, and the dev hook for screens that only need a state.
+
 ## Player model
 
 The players are a rigged, animated glTF model, `public/models/player.glb`,

@@ -1,9 +1,11 @@
 # MAX Tennis Game
 
-A 3D arcade tennis game you play in the browser. Rally against an AI opponent, or
-send a friend a link and play them directly: the two browsers talk to each other
-peer-to-peer over WebRTC, so there is no game server in between. Built with React,
-Vite and TypeScript.
+A 3D tennis game you play in the browser. Build your own player and take them
+from the amateur circuit up the tour in **career mode**, unlock 24 original
+players for your collection, play a quick match against the computer, or send a
+friend a link and play them directly: the two browsers talk to each other
+peer-to-peer over WebRTC, so there is no game server in between. Built with
+React, Vite and TypeScript.
 
 ## How to play
 
@@ -85,10 +87,58 @@ players slide, so rallies are long. **Grass** keeps the ball low and fast: big
 serves and slices win points. **Hard** is in between. Topspin kicks up off the
 bounce; slice and drop shots stay low.
 
+## Career mode
+
+**New career** on the main menu opens the character creator, seven steps with
+a live 3D preview (Front, Side, Back and Face angles; drag to turn):
+
+1. **Identity:** first and last name, nickname, nationality, age (16-24)
+2. **Body:** height, build, upper body and head size, skin tone
+3. **Face:** expression, eye colour, hair and hair colour, facial hair
+4. **Outfit:** shirt, design, shorts, socks, shoes, warm-up jacket, cap or
+   headband, wristbands
+5. **Equipment:** racket and grip colour (better rackets come later)
+6. **Playstyle:** aggressive baseliner, defensive counterpuncher, all-court
+   player or serve-and-volley specialist, each with its own starting attributes
+7. **Review**, then **Start career**
+
+The career hub then shows your level, XP, record, credits and development
+points, with four tabs:
+
+- **Next match:** three opponents picked for you, one easier, one about even
+  and one harder. Stronger opponents pay more XP and prize money. A loss still
+  pays something, and nothing is lost by quitting a match halfway.
+- **Training:** spend development points (3 per level) on ten attributes:
+  forehand, backhand, serve, volley, speed, stamina, accuracy, power, reflexes
+  and consistency. Higher values cost more, up to 99.
+- **Locker:** rackets change your attributes while equipped; outfits change
+  your look. Some are bought with credits, some are earned.
+- **Achievements:** your career numbers and milestones.
+
+Attributes really change the tennis: shot speed, error, reach and stamina all
+come from them. Career matches are one short set (first to 4 games) by default;
+**Settings** switches them to full six-game sets.
+
+The career saves itself after every change, with a backup of the save before
+it. If a save cannot be read, the backup is loaded and the hub says so.
+
+## Player collection
+
+The **Players** page holds Max and 24 original players in six tiers (Rookie,
+Amateur, Rising Star, Professional, Elite, Legendary). Each has their own look,
+attributes, playing style, story and a challenge that unlocks them: win
+matches, reach a level, serve aces, beat a rival. Locked players show as a
+silhouette with how far along you are. Three are open from the start.
+
+Pick an unlocked player to see them in 3D, then **Play as** them or **Play
+against** them in a quick match: they bring their attributes and style with
+them. Every picture of a player in the menus is drawn from the real game model.
+
 ## Customize your player
 
-Press **Customize** on the main menu (or on the name screen when joining a
-friend) to change your player's look, with a 3D preview you can drag to turn:
+Your Quick Match and online player is separate from your career player. Press
+**Customize** on the Players page (or on the name screen when joining a
+friend) to change their look, with a 3D preview you can drag to turn:
 
 - **Hair:** style and colour
 - **Skin:** tone
@@ -132,8 +182,9 @@ npm run dev
 The rules engine has a headless check suite. Run it with:
 
 ```bash
-npm run check        # everything: rules, network guest, and full AI matches
+npm run check        # everything: rules, network guest, career, full AI matches
 npm run check:sim    # the rules engine
+npm run check:career # career rules: XP, levels, unlocks, shop, save and recovery
 npm run check:match  # whole AI-vs-AI matches on every surface and format
 ```
 

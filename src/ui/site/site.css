@@ -502,7 +502,7 @@
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 .st-roster-card:hover { border-color: var(--st-lime); background: #142344; }
-.st-roster-card img {
+.st-roster-card .portrait {
   position: relative;
   height: 270px;
   max-width: 100%;
@@ -613,7 +613,7 @@
   height: 340px;
   margin: -48px 0;
 }
-.st-serve-art img { position: absolute; bottom: 0; }
+.st-serve-art .portrait { position: absolute; bottom: 0; }
 .st-serve-a { left: 0; height: 320px; }
 .st-serve-b { right: 0; height: 340px; }
 
@@ -624,9 +624,9 @@
   flex: 0 1 460px;
   height: 320px;
 }
-.st-vs img { position: absolute; bottom: 0; height: 310px; }
-.st-vs img:first-child { left: 20px; }
-.st-vs img:last-child { right: 20px; }
+.st-vs .portrait { position: absolute; bottom: 0; height: 310px; }
+.st-vs .portrait:first-child { left: 20px; }
+.st-vs .portrait:last-child { right: 20px; }
 .st-vs-badge {
   position: absolute;
   left: 50%;
@@ -1096,7 +1096,7 @@
   .st-roster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
   .st-thumb { height: 76px; }
   .st-roster-card { height: 250px; }
-  .st-roster-card img { height: 190px; }
+  .st-roster-card .portrait { height: 190px; }
   .st-section { padding-top: 72px; }
   .st-umpire,
   .st-cta { padding: 28px; }
@@ -1105,7 +1105,7 @@
 @media (prefers-reduced-motion: reduce) {
   .st-ticker > div,
   .st-select-img { animation: none; }
-  .st-roster-card img,
+  .st-roster-card .portrait,
   .st-court-card img { transition: none; }
 }
 

@@ -1,0 +1,176 @@
+/**
+ * Settings: sound, camera, match lengths and the career save. Every control
+ * applies at once and is remembered in this browser.
+ */
+
+import { useState } from 'react';
+import type React from 'react';
+
+import { FORMATS, FORMAT_IDS } from '../../game/rules';
+import type { CameraMode } from '../../game/types';
+import { displayName } from '../../career/career';
+import { useCareer } from '../../career/useCareer';
+import { useStore } from '../../state/store';
+import type { StoryLength } from '../../state/store';
+import { CourtLines, PageTitle } from './chrome';
+import type { SiteActions } from './chrome';
+
+const CAMERAS: { value: CameraMode; label: string }[] = [
+  { value: 'broadcast', label: 'Broadcast' },
+  { value: 'third', label: 'Behind player' },
+  { value: 'first', label: 'First person' },
+];
+
+const STORY_LENGTHS: { value: StoryLength; label: string; note: string }[] = [
+  { value: 'short', label: 'Short sets', note: 'First to 4 games. Early matches are one set, finals are best of three.' },
+  { value: 'full', label: 'Full sets', note: 'Real six-game sets with tie-breaks. Much longer matches.' },
+];
+
+export function SettingsPage(props: { actions: SiteActions }): React.ReactElement {
+  const umpireVoice = useStore((s) => s.umpireVoice);
+  const setUmpireVoice = useStore((s) => s.setUmpireVoice);
+  const cameraMode = useStore((s) => s.cameraMode);
+  const setCameraMode = useStore((s) => s.setCameraMode);
+  const format = useStore((s) => s.format);
+  const setFormat = useStore((s) => s.setFormat);
+  const storyLength = useStore((s) => s.storyLength);
+  const setStoryLength = useStore((s) => s.setStoryLength);
+  const career = useCareer((s) => s.career);
+  const remove = useCareer((s) => s.remove);
+  const [confirm, setConfirm] = useState(false);
+
+  return (
+    <>
+      <section className="st-band" aria-labelledby="settings-title">
+        <CourtLines variant="flat" />
+        <div className="st-wrap st-band-row">
+          <div>
+            <p className="st-kicker">Settings</p>
+            <PageTitle id="settings-title">Your game, your way</PageTitle>
+            <p className="st-lead">Changes apply straight away and are saved in this browser.</p>
+          </div>
+        </div>
+      </section>
+
+      <div className="st-wrap st-page-body st-section-last">
+        <div className="st-grid-2 set-grid">
+          <section className="st-card set-card" aria-labelledby="set-sound">
+            <h2 id="set-sound" className="st-card-title">
+              Sound
+            </h2>
+            <div className="st-switch-row">
+              <span>
+                <span className="st-strong">Chair umpire voice</span>
+                <span className="st-muted st-small st-block">Calls the score after every point. V toggles it in a match.</span>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={umpireVoice}
+                aria-label="Chair umpire voice"
+                className={`st-switch ${umpireVoice ? 'is-on' : ''}`}
+                onClick={() => setUmpireVoice(!umpireVoice)}
+              >
+                <span />
+              </button>
+            </div>
+          </section>
+
+          <section className="st-card set-card" aria-labelledby="set-camera">
+            <h2 id="set-camera" className="st-card-title">
+              Camera
+            </h2>
+            <p className="st-muted st-small">The view matches start in. C switches it during a match.</p>
+            <div className="st-segmented" role="group" aria-label="Camera">
+              {CAMERAS.map((c) => (
+                <button key={c.value} type="button" aria-pressed={cameraMode === c.value} onClick={() => setCameraMode(c.value)}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="st-card set-card" aria-labelledby="set-story">
+            <h2 id="set-story" className="st-card-title">
+              Career match length
+            </h2>
+            <div className="st-segmented" role="group" aria-label="Career match length">
+              {STORY_LENGTHS.map((l) => (
+                <button key={l.value} type="button" aria-pressed={storyLength === l.value} onClick={() => setStoryLength(l.value)}>
+                  {l.label}
+                </button>
+              ))}
+            </div>
+            <p className="st-muted st-small st-note">{STORY_LENGTHS.find((l) => l.value === storyLength)?.note}</p>
+          </section>
+
+          <section className="st-card set-card" aria-labelledby="set-quick">
+            <h2 id="set-quick" className="st-card-title">
+              Quick match length
+            </h2>
+            <label className="st-field">
+              <span>vs Computer and your own rooms</span>
+              <select className="st-input" value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
+                {FORMAT_IDS.map((id) => (
+                  <option key={id} value={id}>
+                    {FORMATS[id].label}: {FORMATS[id].blurb}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </section>
+
+          <section className="st-card set-card" aria-labelledby="set-save">
+            <h2 id="set-save" className="st-card-title">
+              Career save
+            </h2>
+            {career ? (
+              <>
+                <p className="st-muted st-small">
+                  {displayName(career)}, level {career.level}. Saved automatically after every change, with a backup of
+                  the save before it.
+                </p>
+                {confirm ? (
+                  <div className="st-actions" role="alert">
+                    <span className="st-strong">Delete this career for good?</span>
+                    <button
+                      type="button"
+                      className="st-btn cr-btn-danger"
+                      onClick={() => {
+                        remove();
+                        setConfirm(false);
+                      }}
+                    >
+                      Delete
+                    </button>
+                    <button type="button" className="st-btn st-btn-ghost" onClick={() => setConfirm(false)}>
+                      Keep it
+                    </button>
+                  </div>
+                ) : (
+                  <div className="st-actions">
+                    <button type="button" className="st-btn st-btn-outline-blue" onClick={props.actions.onContinueCareer}>
+                      Open career
+                    </button>
+                    <button type="button" className="st-btn st-btn-ghost" onClick={() => setConfirm(true)}>
+                      Delete career
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="st-muted st-small">No career yet.</p>
+                <div className="st-actions">
+                  <button type="button" className="st-btn st-btn-lime" onClick={props.actions.onNewCareer}>
+                    New career
+                  </button>
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}

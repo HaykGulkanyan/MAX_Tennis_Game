@@ -7,7 +7,9 @@ import type React from 'react';
 
 import type { MenuPage } from '../../state/store';
 import { useStore } from '../../state/store';
-import { rosterEntry } from './roster';
+import { fullName, rosterPlayer } from '../../career/roster';
+import { useCareer } from '../../career/useCareer';
+import { PlayerArt } from './art';
 
 /** What every page can do: move to another page, and start things. */
 export type SiteActions = {
@@ -17,6 +19,9 @@ export type SiteActions = {
   onPractice: () => void;
   onCustomize: () => void;
   onJoinRoom: (code: string) => void;
+  /** Career: build a new player, or go back to the saved one. */
+  onNewCareer: () => void;
+  onContinueCareer: () => void;
 };
 
 const PAGES: { id: MenuPage; label: string }[] = [
@@ -25,6 +30,7 @@ const PAGES: { id: MenuPage; label: string }[] = [
   { id: 'players', label: 'Players' },
   { id: 'venues', label: 'Venues' },
   { id: 'guide', label: 'How to play' },
+  { id: 'settings', label: 'Settings' },
 ];
 
 export function BallLogo({ size = 32 }: { size?: number }): React.ReactElement {
@@ -80,8 +86,13 @@ export function CourtLines({ variant = 'right' }: { variant?: 'right' | 'left' |
 export function SiteNav(props: { page: MenuPage; actions: SiteActions }): React.ReactElement {
   const profile = useStore((s) => s.profile);
   const name = profile.name.trim();
+  const quickAs = useStore((s) => s.quickAs);
+  const hasCareer = useCareer((s) => s.career !== null);
   const character = profile.avatar.character;
-  const face = character === 'custom' ? undefined : rosterEntry(character);
+  // Who you play as in quick matches: a collection player, Max, or your own.
+  const as = quickAs ? rosterPlayer(quickAs) : undefined;
+  const faceId = as ? as.id : character === 'max' ? 'max' : null;
+  const faceName = as ? fullName(as) : character === 'max' ? 'Max' : name || 'Player';
   return (
     <header className="st-topbar">
       <nav className="st-nav st-wrap" aria-label="Main">
@@ -103,16 +114,23 @@ export function SiteNav(props: { page: MenuPage; actions: SiteActions }): React.
             </li>
           ))}
         </ul>
+        <button
+          type="button"
+          className="st-btn st-btn-lime st-nav-career"
+          onClick={hasCareer ? props.actions.onContinueCareer : props.actions.onNewCareer}
+        >
+          {hasCareer ? 'Career' : 'New career'}
+        </button>
         <button type="button" className="st-me" onClick={() => props.actions.go('players')}>
-          {face ? (
-            <img src={face.image} alt="" className="st-me-face" />
+          {faceId ? (
+            <PlayerArt id={faceId} framing="bust" className="st-me-face" />
           ) : (
             <span className="st-me-dot" style={{ backgroundColor: profile.color }} aria-hidden="true">
               {(name || 'P').charAt(0).toUpperCase()}
             </span>
           )}
           {/* Who you play as: the character's name, or yours for your own player. */}
-          <span>{face ? face.name : name || 'Player'}</span>
+          <span>{faceName}</span>
         </button>
       </nav>
     </header>

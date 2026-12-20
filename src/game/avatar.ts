@@ -29,7 +29,36 @@ export const CHARACTER_LABELS: Record<Character, string> = {
 export const HAIR_STYLES = ['none', 'short', 'spiky', 'long', 'ponytail', 'afro', 'mohawk'] as const;
 export const SHIRT_DESIGNS = ['plain', 'stripes', 'hoops', 'sash', 'star', 'number'] as const;
 export const FACES = ['happy', 'focused', 'angry', 'surprised', 'cool'] as const;
+/**
+ * Headwear. 'wristbands' is kept as a legacy value from when only one extra
+ * could be worn; it now maps to `wristbands: true` with no headwear.
+ */
 export const ACCESSORIES = ['none', 'cap', 'headband', 'wristbands'] as const;
+export const HEADWEAR = ['none', 'cap', 'headband'] as const;
+export const FACIAL_HAIR = ['none', 'stubble', 'moustache', 'goatee', 'beard', 'full'] as const;
+export type FacialHair = (typeof FACIAL_HAIR)[number];
+export const FACIAL_HAIR_LABELS: Record<FacialHair, string> = {
+  none: 'Clean shaven',
+  stubble: 'Stubble',
+  moustache: 'Moustache',
+  goatee: 'Goatee',
+  beard: 'Beard',
+  full: 'Full beard',
+};
+
+/**
+ * Racket frames. Purely the look here (head size and finish); what each one
+ * does for your game lives with the shop items in career/catalog.ts.
+ */
+export const RACKET_MODELS = ['club', 'control', 'power', 'spin', 'tour'] as const;
+export type RacketModel = (typeof RACKET_MODELS)[number];
+export const RACKET_MODEL_INFO: Record<RacketModel, { label: string; head: number; metal: number; rough: number }> = {
+  club: { label: 'Club 100', head: 1, metal: 0.05, rough: 0.6 },
+  control: { label: 'Control 95', head: 0.93, metal: 0.2, rough: 0.45 },
+  power: { label: 'Power 110', head: 1.12, metal: 0.45, rough: 0.3 },
+  spin: { label: 'Spin 98', head: 0.98, metal: 0.25, rough: 0.4 },
+  tour: { label: 'Tour Pro 97', head: 0.96, metal: 0.7, rough: 0.22 },
+};
 
 export type HairStyle = (typeof HAIR_STYLES)[number];
 export type ShirtDesign = (typeof SHIRT_DESIGNS)[number];
@@ -76,6 +105,11 @@ export const ACCENT_COLORS = ['#f4f7fa', '#1c2230', ...SHIRT_COLORS] as const;
 export const SHORTS_COLORS = ['#f4f7fa', '#1c2230', '#24365c', '#e8503a', '#8a94a6', '#37b46b'] as const;
 export const SHOE_COLORS = ['#f4f7fa', '#1c2230', '#e8503a', '#2f7fe8', '#c8f24a', '#e05aa8', '#ff8a1f'] as const;
 export const RACKET_COLORS = ['#22262e', '#e8503a', '#2f7fe8', '#f0b429', '#e05aa8', '#f4f7fa'] as const;
+export const SOCK_COLORS = ['#f4f7fa', '#1c2230', '#e8503a', '#2f7fe8', '#c8f24a', '#f0b429'] as const;
+export const GRIP_COLORS = ['#f4f7fa', '#1c2230', '#e8503a', '#2f7fe8', '#c8f24a', '#e05aa8'] as const;
+export const EYE_COLORS = ['#3b2414', '#6b4423', '#3f6e9e', '#4d7f4a', '#7a7f87'] as const;
+/** '' means no jacket. */
+export const JACKET_COLORS = ['', '#1c2230', '#f4f7fa', '#24365c', '#e8503a', '#37b46b', '#9b51e0'] as const;
 
 export type Avatar = {
   /** Max, or the custom player the rest of these fields describe. */
@@ -91,8 +125,23 @@ export type Avatar = {
   shorts: string;
   shoes: string;
   face: Face;
+  /** Headwear: none, cap or headband ('wristbands' only in old saves). */
   accessory: Accessory;
   racket: string;
+  /** Worn as well as any headwear. */
+  wristbands: boolean;
+  socks: string;
+  grip: string;
+  eyes: string;
+  /** Warm-up jacket colour; '' for none. */
+  jacket: string;
+  facialHair: FacialHair;
+  racketModel: RacketModel;
+  /** Body shape, each -1..1 with 0 average: overall height, width, torso and arms, head. */
+  height: number;
+  build: number;
+  upper: number;
+  headSize: number;
 };
 
 export const DEFAULT_AVATAR: Avatar = {
@@ -108,6 +157,17 @@ export const DEFAULT_AVATAR: Avatar = {
   face: 'happy',
   accessory: 'none',
   racket: RACKET_COLORS[0],
+  wristbands: false,
+  socks: SOCK_COLORS[0],
+  grip: GRIP_COLORS[0],
+  eyes: EYE_COLORS[0],
+  jacket: '',
+  facialHair: 'none',
+  racketModel: 'club',
+  height: 0,
+  build: 0,
+  upper: 0,
+  headSize: 0,
 };
 
 /** The computer opponent's look: sunglasses and a cap, all business. */
@@ -125,6 +185,17 @@ export const COMPUTER_AVATAR: Avatar = {
   face: 'cool',
   accessory: 'cap',
   racket: '#f0b429',
+  wristbands: false,
+  socks: '#1c2230',
+  grip: '#1c2230',
+  eyes: EYE_COLORS[0],
+  jacket: '',
+  facialHair: 'none',
+  racketModel: 'power',
+  height: 0.2,
+  build: 0.2,
+  upper: 0.2,
+  headSize: 0,
 };
 
 /** The practice wall's stand-in: deliberately plain grey. */
@@ -151,6 +222,11 @@ function color(value: unknown, fallback: string): string {
   return typeof value === 'string' && HEX_COLOR.test(value) ? value : fallback;
 }
 
+/** A body slider: -1..1, anything else is average. */
+function slider(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
+}
+
 /** Accept a look from anywhere (storage, the network), filling gaps with defaults. */
 export function sanitizeAvatar(raw: unknown): Avatar {
   const a = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
@@ -166,8 +242,20 @@ export function sanitizeAvatar(raw: unknown): Avatar {
     shorts: color(a.shorts, DEFAULT_AVATAR.shorts),
     shoes: color(a.shoes, DEFAULT_AVATAR.shoes),
     face: pick(a.face, FACES, DEFAULT_AVATAR.face),
-    accessory: pick(a.accessory, ACCESSORIES, DEFAULT_AVATAR.accessory),
+    // Old saves wore wristbands *instead of* headwear.
+    accessory: a.accessory === 'wristbands' ? 'none' : pick(a.accessory, ACCESSORIES, DEFAULT_AVATAR.accessory),
     racket: color(a.racket, DEFAULT_AVATAR.racket),
+    wristbands: a.accessory === 'wristbands' || a.wristbands === true,
+    socks: color(a.socks, DEFAULT_AVATAR.socks),
+    grip: color(a.grip, DEFAULT_AVATAR.grip),
+    eyes: color(a.eyes, DEFAULT_AVATAR.eyes),
+    jacket: a.jacket === '' ? '' : color(a.jacket, ''),
+    facialHair: pick(a.facialHair, FACIAL_HAIR, DEFAULT_AVATAR.facialHair),
+    racketModel: pick(a.racketModel, RACKET_MODELS, DEFAULT_AVATAR.racketModel),
+    height: slider(a.height),
+    build: slider(a.build),
+    upper: slider(a.upper),
+    headSize: slider(a.headSize),
   };
 }
 
@@ -204,8 +292,19 @@ export function randomLook(random: () => number = Math.random): { color: string;
       shorts: any(SHORTS_COLORS, random),
       shoes: any(SHOE_COLORS, random),
       face: any(FACES, random),
-      accessory: any(ACCESSORIES, random),
+      accessory: any(HEADWEAR, random),
       racket: any(RACKET_COLORS, random),
+      wristbands: random() < 0.4,
+      socks: any(SOCK_COLORS, random),
+      grip: any(GRIP_COLORS, random),
+      eyes: any(EYE_COLORS, random),
+      jacket: random() < 0.25 ? any(JACKET_COLORS.slice(1), random) : '',
+      facialHair: random() < 0.6 ? 'none' : any(FACIAL_HAIR, random),
+      racketModel: 'club',
+      height: Math.round((random() * 2 - 1) * 10) / 10,
+      build: Math.round((random() * 2 - 1) * 10) / 10,
+      upper: Math.round((random() * 2 - 1) * 10) / 10,
+      headSize: Math.round((random() * 1 - 0.5) * 10) / 10,
     },
   };
 }

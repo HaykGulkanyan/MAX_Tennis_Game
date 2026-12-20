@@ -502,6 +502,8 @@ export function Hud(props: {
 export function MatchOverScreen(props: {
   onRematch: () => void;
   onExit: () => void;
+  /** Career matches: one way on, to the rewards, instead of rematch and exit. */
+  career?: boolean;
 }): React.ReactElement {
   const winner = useStore((s) => s.winner);
   const profiles = useStore((s) => s.profiles);
@@ -554,12 +556,20 @@ export function MatchOverScreen(props: {
       <MatchStats stats={detail.stats} names={[displayName(profiles[0], 0), displayName(profiles[1], 1)]} />
 
       <div className="row">
-        <button type="button" className="btn btn-ghost" onClick={props.onExit}>
-          Exit to menu
-        </button>
-        <button type="button" className="btn btn-primary" onClick={props.onRematch}>
-          Rematch
-        </button>
+        {props.career ? (
+          <button type="button" className="btn btn-primary" onClick={props.onRematch} autoFocus>
+            See rewards
+          </button>
+        ) : (
+          <>
+            <button type="button" className="btn btn-ghost" onClick={props.onExit}>
+              Exit to menu
+            </button>
+            <button type="button" className="btn btn-primary" onClick={props.onRematch}>
+              Rematch
+            </button>
+          </>
+        )}
       </div>
     </ScreenShell>
   );

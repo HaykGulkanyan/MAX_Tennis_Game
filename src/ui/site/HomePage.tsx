@@ -7,9 +7,15 @@ import type React from 'react';
 
 import { VENUES, VENUE_INFO } from '../../game/venues';
 import { useStore } from '../../state/store';
-import { CourtLines, PageTitle, PlayIcon } from './chrome';
+import { CourtLines, PageTitle } from './chrome';
 import type { SiteActions } from './chrome';
-import { ROSTER, SURFACE_COLOR, VENUE_IMAGE, isPlayable, rosterEntry } from './roster';
+import { SURFACE_COLOR, VENUE_IMAGE } from './roster';
+import { PlayerArt } from './art';
+import { ROSTER_PLAYERS, TIER_INFO, fullName } from '../../career/roster';
+import { displayName, xpToNext } from '../../career/career';
+import { useCareer } from '../../career/useCareer';
+import { Portrait } from '../portraits';
+import { useUnlocked } from '../career/useUnlocked';
 
 const MODES = [
   { num: '01', title: 'vs Computer', text: 'Easy, Medium or Hard. Real sets, tie-breaks and serves.', tone: 'lime' },
@@ -21,20 +27,70 @@ const TICKER = [
   'Real tennis scoring',
   'Chair umpire on every point',
   '3 venues',
-  'Pick your player',
+  'Career mode',
+  '24 players to unlock',
   'Play friends online',
   'No account needed',
 ];
 
-function image(id: string): string {
-  return rosterEntry(id)?.image ?? '';
+/** The main menu: the five ways in, with your career at the top when you have one. */
+function MainMenu(props: { actions: SiteActions }): React.ReactElement {
+  const { actions } = props;
+  const career = useCareer((s) => s.career);
+  const loadStatus = useCareer((s) => s.loadStatus);
+  return (
+    <nav className="mm" aria-label="Main menu">
+      {career ? (
+        <button type="button" className="mm-continue" onClick={actions.onContinueCareer}>
+          <Portrait color={career.color} avatar={career.avatar} className="mm-continue-face" />
+          <span className="mm-continue-text">
+            <span className="mm-kicker">Continue career</span>
+            <span className="mm-continue-name">{displayName(career)}</span>
+            <span className="mm-continue-meta">
+              Level {career.level} · {career.record.wins}–{career.record.losses} · {career.xp}/{xpToNext(career.level)} XP
+            </span>
+          </span>
+          <span className="mm-arrow" aria-hidden="true">
+            →
+          </span>
+        </button>
+      ) : null}
+      {loadStatus === 'corrupt' && (
+        <p className="cr-warning" role="alert">
+          Your saved career could not be read, and neither could its backup. You can start a new one.
+        </p>
+      )}
+      <div className="mm-grid">
+        <button type="button" className={`mm-item ${career ? '' : 'mm-item-lime'}`} onClick={actions.onNewCareer}>
+          <span className="mm-label">New career</span>
+          <span className="mm-sub">Build your player and turn pro</span>
+        </button>
+        <button type="button" className="mm-item" onClick={actions.onPlayAi}>
+          <span className="mm-label">Quick match</span>
+          <span className="mm-sub">vs the computer, any court</span>
+        </button>
+        <button type="button" className="mm-item" onClick={() => actions.go('players')}>
+          <span className="mm-label">Player collection</span>
+          <span className="mm-sub">24 players to unlock</span>
+        </button>
+        <button type="button" className="mm-item" onClick={() => actions.go('play')}>
+          <span className="mm-label">Play a friend</span>
+          <span className="mm-sub">Online rooms</span>
+        </button>
+        <button type="button" className="mm-item" onClick={() => actions.go('settings')}>
+          <span className="mm-label">Settings</span>
+          <span className="mm-sub">Sound, camera, match length</span>
+        </button>
+      </div>
+    </nav>
+  );
 }
 
 export function HomePage(props: { actions: SiteActions; onPickPlayer: (id: string) => void }): React.ReactElement {
   const { actions } = props;
   const name = useStore((s) => s.profile.name.trim());
-  const newPlayers = ROSTER.filter((p) => p.id !== 'max' && isPlayable(p.id)).length;
-  const kicker = newPlayers > 0 ? `New · ${newPlayers} players join the tour` : 'New players arriving soon';
+  const { unlocked } = useUnlocked();
+  const kicker = 'New · Career mode and 24 players to unlock';
 
   return (
     <>
@@ -51,28 +107,16 @@ export function HomePage(props: { actions: SiteActions; onPickPlayer: (id: strin
               <span className="st-lime">Win the point.</span>
             </PageTitle>
             <p className="st-lead">
-              Arcade tennis in your browser. Real scoring, a chair umpire who calls every point, and a crowd that
-              roars. No account, no download.
+              Build a player, climb from the amateur circuit to the top of the tour, and unlock 24 rivals on the way.
+              Real scoring, a chair umpire on every point. No account, no download.
             </p>
-            <div className="st-actions">
-              <button type="button" className="st-btn st-btn-lime st-btn-lg" onClick={actions.onPlayAi}>
-                <PlayIcon />
-                Play vs computer
-              </button>
-              <button type="button" className="st-btn st-btn-ghost st-btn-lg" onClick={() => actions.go('play')}>
-                Play a friend
-              </button>
-            </div>
+            <MainMenu actions={actions} />
           </div>
           <div className="st-hero-art">
             <span className="st-floor" aria-hidden="true" />
-            <img src={image('nadal')} alt="" className="st-hero-side st-hero-left" />
-            <img src={image('novak')} alt="" className="st-hero-side st-hero-right" />
-            <img
-              src={image('federer')}
-              alt="Three players standing on court: one in white in front, one in orange and one in red behind"
-              className="st-hero-main"
-            />
+            <PlayerArt id="nia-okafor" className="st-hero-side st-hero-left" />
+            <PlayerArt id="leo-brandt" className="st-hero-side st-hero-right" />
+            <PlayerArt id="max" className="st-hero-main" alt="Max, standing on court in his kit, with two other players behind him" />
             {/* The in-game scoreboard, mid-game, so the scoring reads at a glance. */}
             <div className="st-scorebug" aria-hidden="true">
               <span className="st-scorebug-serve">●</span>
@@ -93,28 +137,38 @@ export function HomePage(props: { actions: SiteActions; onPickPlayer: (id: strin
       <section className="st-wrap st-section" aria-labelledby="roster-title">
         <div className="st-section-head">
           <div>
-            <p className="st-kicker">The roster</p>
+            <p className="st-kicker">The collection</p>
             <h2 id="roster-title" className="st-display st-h2">
-              Pick your player
+              Unlock the tour
             </h2>
           </div>
           <button type="button" className="st-textlink st-more" onClick={() => actions.go('players')}>
-            Meet all the players →
+            See the whole collection →
           </button>
         </div>
         <ul className="st-roster-strip">
-          {ROSTER.map((p, i) => (
-            <li key={p.id}>
-              <button type="button" className="st-roster-card" onClick={() => props.onPickPlayer(p.id)}>
-                <span className="st-roster-num" aria-hidden="true">
-                  {String(i + 1).padStart(2, '0')}
-                </span>
-                <img src={p.image} alt="" loading="lazy" />
-                <span className="st-roster-name">{p.name}</span>
-                {!isPlayable(p.id) && <span className="st-soon">Soon</span>}
-              </button>
-            </li>
-          ))}
+          {ROSTER_PLAYERS.filter((p) => p.tier !== 'legend').map((p, i) => {
+            const open = unlocked.has(p.id);
+            return (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  className="st-roster-card"
+                  aria-label={open ? fullName(p) : `Locked ${TIER_INFO[p.tier].label} player`}
+                  onClick={() => props.onPickPlayer(p.id)}
+                >
+                  <span className="st-roster-num" aria-hidden="true">
+                    {String(i + 1).padStart(2, '0')}
+                  </span>
+                  <Portrait color={p.color} avatar={p.avatar} framing="full" silhouette={!open} />
+                  <span className="st-roster-name">{open ? p.firstName : '???'}</span>
+                  <span className="st-soon" style={{ color: TIER_INFO[p.tier].color }}>
+                    {TIER_INFO[p.tier].label}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       </section>
 
@@ -172,8 +226,8 @@ export function HomePage(props: { actions: SiteActions; onPickPlayer: (id: strin
             </div>
           </div>
           <div className="st-serve-art" aria-hidden="true">
-            <img src={image('cap')} alt="" className="st-serve-a" />
-            <img src={image('sleeveless')} alt="" className="st-serve-b" />
+            <PlayerArt id="kai-moana" className="st-serve-a" />
+            <PlayerArt id="zara-quinn" className="st-serve-b" />
           </div>
         </div>
       </section>

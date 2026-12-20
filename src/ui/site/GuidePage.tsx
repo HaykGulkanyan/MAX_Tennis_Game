@@ -7,7 +7,7 @@ import type React from 'react';
 import { useStore } from '../../state/store';
 import { PageTitle } from './chrome';
 import type { SiteActions } from './chrome';
-import { rosterEntry } from './roster';
+import { PlayerArt } from './art';
 
 const CONTROLS: [string, string][] = [
   ['W A S D', 'Move your player'],
@@ -43,7 +43,7 @@ export function GuidePage(props: { actions: SiteActions }): React.ReactElement {
               so aiming matters as much as timing.
             </p>
           </div>
-          <img src={rosterEntry('headband')?.image} alt="" className="st-band-player" />
+          <PlayerArt id="elin-sundqvist" className="st-band-player" />
         </div>
       </section>
 

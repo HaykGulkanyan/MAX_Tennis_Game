@@ -21,6 +21,7 @@ import { HomePage } from './site/HomePage';
 import { PlayPage } from './site/PlayPage';
 import { PlayersPage } from './site/PlayersPage';
 import { VenuesPage } from './site/VenuesPage';
+import { SettingsPage } from './site/SettingsPage';
 import './site/site.css';
 
 export function LandingScreen(props: {
@@ -29,6 +30,8 @@ export function LandingScreen(props: {
   onPractice: () => void;
   onCustomize: () => void;
   onJoinRoom: (code: string) => void;
+  onNewCareer: () => void;
+  onContinueCareer: () => void;
 }): React.ReactElement {
   const page = useStore((s) => s.menuPage);
   const setMenuPage = useStore((s) => s.setMenuPage);
@@ -64,6 +67,8 @@ export function LandingScreen(props: {
     onPractice: props.onPractice,
     onCustomize: props.onCustomize,
     onJoinRoom: props.onJoinRoom,
+    onNewCareer: props.onNewCareer,
+    onContinueCareer: props.onContinueCareer,
   };
 
   const pickPlayer = (id: string) => {
@@ -80,6 +85,7 @@ export function LandingScreen(props: {
         {page === 'players' && <PlayersPage key={pickedPlayer ?? ''} actions={actions} initial={pickedPlayer} />}
         {page === 'venues' && <VenuesPage actions={actions} />}
         {page === 'guide' && <GuidePage actions={actions} />}
+        {page === 'settings' && <SettingsPage actions={actions} />}
       </main>
       <SiteFooter actions={actions} />
     </div>

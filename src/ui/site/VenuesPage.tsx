@@ -9,7 +9,8 @@ import { VENUES, VENUE_INFO } from '../../game/venues';
 import type { Venue } from '../../game/venues';
 import { PageTitle, PlayIcon } from './chrome';
 import type { SiteActions } from './chrome';
-import { SURFACE_COLOR, VENUE_IMAGE, VENUE_PLAYER, rosterEntry } from './roster';
+import { SURFACE_COLOR, VENUE_IMAGE, VENUE_PLAYER } from './roster';
+import { PlayerArt } from './art';
 
 const MORE: Record<Venue, string> = {
   beach: 'Warm sand, a sea breeze and colourful beach huts. The stands sit right on the shore.',
@@ -46,7 +47,7 @@ export function VenuesPage(props: { actions: SiteActions }): React.ReactElement 
         {VENUES.map((v) => (
           <article key={v} className="st-venue" aria-labelledby={`venue-${v}`}>
             <img src={VENUE_IMAGE[v]} alt={ALT[v]} className="st-venue-img" loading="lazy" />
-            <img src={rosterEntry(VENUE_PLAYER[v])?.image} alt="" className="st-venue-player" loading="lazy" />
+            <PlayerArt id={VENUE_PLAYER[v]} className="st-venue-player" />
             <div className="st-venue-panel">
               <p className="st-venue-surface" style={{ color: SURFACE_COLOR[v] }}>
                 {VENUE_INFO[v].surface}

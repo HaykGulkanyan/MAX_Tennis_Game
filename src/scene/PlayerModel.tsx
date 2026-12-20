@@ -30,7 +30,8 @@ import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
-import type { Avatar } from '../game/avatar';
+import type { Avatar, FacialHair } from '../game/avatar';
+import { RACKET_MODEL_INFO } from '../game/avatar';
 import { DRACO_PATH } from './draco';
 
 const MODEL_URLS: Record<Avatar['character'], string> = {
@@ -108,8 +109,221 @@ function visibleVariants(avatar: Avatar): Set<string> {
   if (hair && !hairUnderCap) show.add(hair);
   if (avatar.accessory === 'cap') show.add('Cap');
   if (avatar.accessory === 'headband') show.add('Headband');
-  if (avatar.accessory === 'wristbands') show.add('Wristbands');
+  if (avatar.accessory === 'wristbands' || avatar.wristbands) show.add('Wristbands');
   return show;
+}
+
+/* ------------------------------------------------------------------ *
+ * Parts added at runtime: the jacket, facial hair, racket head size.
+ *
+ * The model file has no jacket or facial hair, and there is no Blender on
+ * hand to add them, so they are built here from the model's own data and
+ * bound to its skeleton, which makes them follow every animation exactly.
+ * All coordinates are the model's bind pose: metres, feet at y=0, facing -Z.
+ * The face measurements below were read off the Skin vertices of player.glb.
+ * ------------------------------------------------------------------ */
+
+/** Ellipse of the jaw at a height: centre z, half depth, half width. */
+const JAW: [y: number, cz: number, rz: number, rx: number][] = [
+  [1.53, -0.012, 0.074, 0.062],
+  [1.55, -0.031, 0.078, 0.062],
+  [1.58, -0.026, 0.089, 0.072],
+  [1.61, -0.012, 0.109, 0.102],
+  [1.64, -0.012, 0.118, 0.111],
+];
+
+function jawAt(y: number): { cz: number; rz: number; rx: number } {
+  let i = 0;
+  while (i < JAW.length - 2 && y > JAW[i + 1][0]) i++;
+  const [y0, cz0, rz0, rx0] = JAW[i];
+  const [y1, cz1, rz1, rx1] = JAW[i + 1];
+  const t = THREE.MathUtils.clamp((y - y0) / (y1 - y0), 0, 1);
+  return { cz: cz0 + (cz1 - cz0) * t, rz: rz0 + (rz1 - rz0) * t, rx: rx0 + (rx1 - rx0) * t };
+}
+
+/**
+ * Which parts of the face a style covers, as a mask over (height, angle from
+ * the front in radians). The mouth sits at y 1.587-1.609, front and centre.
+ */
+const FACIAL_MASKS: Record<Exclude<FacialHair, 'none'>, (y: number, a: number) => boolean> = {
+  stubble: (y, a) => y < 1.632 && (Math.abs(a) > 0.62 || y < 1.585) && Math.abs(a) < 1.9,
+  beard: (y, a) => y < 1.632 && (Math.abs(a) > 0.62 || y < 1.585) && Math.abs(a) < 1.9,
+  full: (y, a) => y < 1.632 && (Math.abs(a) > 0.62 || y < 1.585 || (y > 1.608 && y < 1.622)) && Math.abs(a) < 1.9,
+  goatee: (y, a) => y < 1.587 && Math.abs(a) < 0.5,
+  moustache: (y, a) => y > 1.607 && y < 1.623 && Math.abs(a) < 0.62,
+};
+
+function facialHairGeometry(style: Exclude<FacialHair, 'none'>, headBone: number): THREE.BufferGeometry {
+  const mask = FACIAL_MASKS[style];
+  const offset = style === 'stubble' ? 0.002 : style === 'moustache' ? 0.009 : 0.007;
+  const rows = 26;
+  const cols = 40;
+  const y0 = style === 'moustache' ? 1.604 : 1.528;
+  const y1 = style === 'moustache' ? 1.626 : 1.636;
+  const positions: number[] = [];
+  const point = (y: number, a: number): [number, number, number] => {
+    const jaw = jawAt(y);
+    // A beard has body: thicker at the chin than at the sideburns.
+    const bulk = style === 'full' ? 0.006 * Math.cos(a / 2) : 0;
+    // The lowest rows curl in under the chin instead of hanging straight
+    // down like a skirt, which made beards read as a flat block.
+    const curl = style === 'moustache' ? 1 : 0.72 + 0.28 * THREE.MathUtils.smoothstep(y, y0, y0 + 0.02);
+    const rx = (jaw.rx + offset + bulk) * curl;
+    const rz = (jaw.rz + offset + bulk) * curl;
+    return [Math.sin(a) * rx, y, jaw.cz - Math.cos(a) * rz];
+  };
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const ya = y0 + ((y1 - y0) * r) / rows;
+      const yb = y0 + ((y1 - y0) * (r + 1)) / rows;
+      const aa = -2 + (4 * c) / cols;
+      const ab = -2 + (4 * (c + 1)) / cols;
+      if (!mask((ya + yb) / 2, (aa + ab) / 2)) continue;
+      const p00 = point(ya, aa);
+      const p01 = point(ya, ab);
+      const p10 = point(yb, aa);
+      const p11 = point(yb, ab);
+      positions.push(...p00, ...p10, ...p01, ...p01, ...p10, ...p11);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const count = positions.length / 3;
+  const skinIndex = new Uint16Array(count * 4);
+  const skinWeight = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    skinIndex[i * 4] = headBone;
+    skinWeight[i * 4] = 1;
+  }
+  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4));
+  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** The jacket print: a zip down the front and a contrasting collar. */
+function paintJacket(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = KIT_W;
+  canvas.height = KIT_H;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, KIT_W, KIT_H);
+    // Collar band where the torso starts, and cuffs at the end of the sleeves.
+    ctx.fillStyle = '#c9ced8';
+    ctx.fillRect(0, KIT_H * TORSO_TOP, KIT_W, KIT_H * 0.05);
+    ctx.fillRect(0, KIT_H * 0.085, KIT_W, KIT_H * 0.015);
+    // The zip, front centre (u = 0.5).
+    ctx.fillStyle = '#9aa3b2';
+    ctx.fillRect(KIT_W * 0.5 - 3, KIT_H * TORSO_TOP, 6, KIT_H);
+    // Side stripes.
+    ctx.fillStyle = '#e6e9ef';
+    ctx.fillRect(KIT_W * 0.24, KIT_H * TORSO_TOP, 8, KIT_H);
+    ctx.fillRect(KIT_W * 0.76 - 8, KIT_H * TORSO_TOP, 8, KIT_H);
+  }
+  return canvas;
+}
+
+type Extras = {
+  jacket: THREE.SkinnedMesh | null;
+  facial: Map<FacialHair, THREE.SkinnedMesh>;
+  /** Racket frame and strings, with their original positions, for head size. */
+  racket: { mesh: THREE.Mesh; original: Float32Array }[];
+  chest: THREE.Object3D | null;
+  head: THREE.Object3D | null;
+};
+
+function buildExtras(model: THREE.Object3D, materials: Map<string, THREE.MeshStandardMaterial>): Extras {
+  const extras: Extras = { jacket: null, facial: new Map(), racket: [], chest: null, head: null };
+  extras.chest = model.getObjectByName('chest') ?? null;
+  extras.head = model.getObjectByName('head') ?? null;
+  let shirt: THREE.SkinnedMesh | null = null;
+  model.traverse((node) => {
+    const mesh = node as THREE.SkinnedMesh;
+    if (!mesh.isMesh) return;
+    const name = (mesh.material as THREE.Material).name;
+    if (name === 'Shirt' && mesh.isSkinnedMesh) shirt = mesh;
+    if (name === 'RacketFrame' || name === 'Strings') {
+      // Own copy: the loaded geometry is shared with every other clone.
+      mesh.geometry = mesh.geometry.clone();
+      const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      extras.racket.push({ mesh, original: new Float32Array(pos.array as ArrayLike<number>) });
+    }
+  });
+  const shirtMesh = shirt as THREE.SkinnedMesh | null;
+  if (!shirtMesh || !shirtMesh.parent) return extras;
+
+  // Jacket: the shirt, inflated a little along its normals.
+  const geometry = shirtMesh.geometry.clone();
+  const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const nor = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  if (nor) {
+    for (let i = 0; i < pos.count; i++) {
+      pos.setXYZ(i, pos.getX(i) + nor.getX(i) * 0.014, pos.getY(i) + nor.getY(i) * 0.014, pos.getZ(i) + nor.getZ(i) * 0.014);
+    }
+  }
+  const jacketTex = new THREE.CanvasTexture(paintJacket());
+  jacketTex.colorSpace = THREE.SRGBColorSpace;
+  jacketTex.flipY = false;
+  jacketTex.wrapS = THREE.RepeatWrapping;
+  jacketTex.repeat.set(-1, 1);
+  const jacketMat = new THREE.MeshStandardMaterial({ name: 'Jacket', map: jacketTex, roughness: 0.55 });
+  materials.set('Jacket', jacketMat);
+  const jacket = new THREE.SkinnedMesh(geometry, jacketMat);
+  jacket.name = 'Jacket';
+  jacket.castShadow = true;
+  jacket.frustumCulled = false;
+  shirtMesh.parent.add(jacket);
+  jacket.bind(shirtMesh.skeleton, shirtMesh.bindMatrix);
+  extras.jacket = jacket;
+
+  // Facial hair, all bound to the head bone.
+  const headIndex = shirtMesh.skeleton.bones.findIndex((b) => b.name === 'head');
+  if (headIndex >= 0) {
+    const hairMat = new THREE.MeshStandardMaterial({ name: 'FacialHair', roughness: 0.9, side: THREE.DoubleSide });
+    const stubbleMat = new THREE.MeshStandardMaterial({
+      name: 'Stubble',
+      roughness: 1,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    materials.set('FacialHair', hairMat);
+    materials.set('Stubble', stubbleMat);
+    for (const style of ['stubble', 'moustache', 'goatee', 'beard', 'full'] as const) {
+      const mesh = new THREE.SkinnedMesh(facialHairGeometry(style, headIndex), style === 'stubble' ? stubbleMat : hairMat);
+      mesh.name = `FacialHair_${style}`;
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      shirtMesh.parent.add(mesh);
+      mesh.bind(shirtMesh.skeleton, shirtMesh.bindMatrix);
+      extras.facial.set(style, mesh);
+    }
+  }
+  return extras;
+}
+
+/**
+ * Racket head size: scale the frame and strings about the throat, blending to
+ * no change at the throat itself so the head never comes away from the shaft.
+ * In the bind pose the racket points along -Z with its throat near z = -0.10.
+ */
+function applyRacketHead(extras: Extras, scale: number): void {
+  const pivot = new THREE.Vector3(0.776, 0.933, -0.1);
+  for (const { mesh, original } of extras.racket) {
+    const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = original[i * 3];
+      const y = original[i * 3 + 1];
+      const z = original[i * 3 + 2];
+      const w = THREE.MathUtils.clamp((pivot.z - z) / 0.1, 0, 1);
+      const s = 1 + (scale - 1) * w;
+      pos.setXYZ(i, pivot.x + (x - pivot.x) * s, pivot.y + (y - pivot.y) * s, pivot.z + (z - pivot.z) * s);
+    }
+    pos.needsUpdate = true;
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -222,10 +436,38 @@ function darker(hex: string, amount: number): string {
 
 type Look = { color: string; avatar: Avatar };
 
-function applyLook(model: THREE.Object3D, materials: Map<string, THREE.MeshStandardMaterial>, look: Look) {
+function applyLook(
+  model: THREE.Object3D,
+  materials: Map<string, THREE.MeshStandardMaterial>,
+  look: Look,
+  extras: Extras | null,
+) {
   const { avatar, color } = look;
   const set = (name: string, hex: string) => materials.get(name)?.color.set(hex);
   set('Skin', avatar.skin);
+  set('Socks', avatar.socks);
+  set('Grip', avatar.grip);
+  set('Iris', avatar.eyes);
+  set('FacialHair', darker(avatar.hairColor, 0.15));
+  set('Stubble', darker(avatar.hairColor, 0.35));
+  if (avatar.jacket) set('Jacket', avatar.jacket);
+  const racketInfo = RACKET_MODEL_INFO[avatar.racketModel] ?? RACKET_MODEL_INFO.club;
+  const frame = materials.get('RacketFrame');
+  if (frame) {
+    frame.metalness = racketInfo.metal;
+    frame.roughness = racketInfo.rough;
+  }
+  if (extras) {
+    if (extras.jacket) extras.jacket.visible = avatar.jacket !== '';
+    extras.facial.forEach((mesh, style) => {
+      mesh.visible = style === avatar.facialHair;
+    });
+    applyRacketHead(extras, racketInfo.head);
+  }
+  // Height scales the whole body; build widens it.
+  const tall = 1 + 0.08 * avatar.height;
+  const wide = 1 + 0.1 * avatar.build;
+  model.scale.set(tall * wide, tall, tall * wide);
   set('Shorts', avatar.shorts);
   set('Shoes', avatar.shoes);
   // White shoes get a grey sole so the two parts still read separately.
@@ -352,7 +594,7 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
   const turn = useRef<THREE.Group>(null);
 
   // One deep clone per player: its own skeleton and its own materials.
-  const { model, materials } = useMemo(() => {
+  const { model, materials, extras } = useMemo(() => {
     const model = cloneSkinned(gltf.scene);
     const materials = new Map<string, THREE.MeshStandardMaterial>();
     const strings = stringTexture();
@@ -379,18 +621,49 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
       }
       mesh.material = material;
     });
-    return { model, materials };
+    // The build-your-own model gets the runtime parts; Max has his own kit.
+    const extras = avatar.character === 'custom' ? buildExtras(model, materials) : null;
+    return { model, materials, extras };
+    // The character picks the file, so gltf.scene changes with it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gltf.scene]);
 
   const rig = useMemo(() => buildRig(model, gltf.animations), [model, gltf.animations]);
 
+  // Start the always-on layers here, not only in buildRig: the cleanup below
+  // stops every action, and React may unmount and remount the same rig (it
+  // always does once in development, under StrictMode). Without restarting
+  // them the model would stand frozen in its bind pose, a T-pose.
   useEffect(() => {
-    applyLook(model, materials, { color, avatar });
-  }, [model, materials, color, avatar]);
+    for (const action of [rig.idle, rig.run]) action.play();
+    for (const action of [rig.prepForehand, rig.prepBackhand]) {
+      action.play();
+      action.paused = true;
+      action.time = 0;
+    }
+    return () => {
+      rig.mixer.stopAllAction();
+    };
+  }, [rig]);
+
+  useEffect(() => {
+    applyLook(model, materials, { color, avatar }, extras);
+  }, [model, materials, color, avatar, extras]);
+
+  // Geometry made here for the custom model (jacket, facial hair, the cloned
+  // racket) belongs to this clone alone; the file's own is shared and kept.
+  useEffect(
+    () => () => {
+      if (!extras) return;
+      extras.jacket?.geometry.dispose();
+      extras.facial.forEach((mesh) => mesh.geometry.dispose());
+      extras.racket.forEach(({ mesh }) => mesh.geometry.dispose());
+    },
+    [extras],
+  );
 
   useEffect(
     () => () => {
-      rig.mixer.stopAllAction();
       materials.forEach((m) => {
         // Only textures painted here (shirt print, strings). A model's own
         // texture, like Max's, is shared with the cached file and other clones.
@@ -398,7 +671,7 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
         m.dispose();
       });
     },
-    [rig, materials],
+    [materials],
   );
 
   // A new model (switching character) means a new mixer: drop any swing or
@@ -406,7 +679,12 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
   useEffect(() => {
     anim.current.shot = null;
     anim.current.shotW = 0;
+    // Fresh bones carry no body scale yet.
+    bodyScale.current = { chest: 1, head: 1 };
   }, [rig]);
+
+  /** The torso and head factors last applied on top of the animation. */
+  const bodyScale = useRef({ chest: 1, head: 1 });
 
   /** Animation state that lives across frames but never needs a render. */
   const anim = useRef({
@@ -507,7 +785,28 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
     rig.prepBackhand.weight = prep * (1 - s.prepForehand);
     if (s.shot) s.shot.weight = s.shotW;
 
+    // Torso and head size are applied on top of the animation. Undo last
+    // frame's factors first: when a clip writes the bone's scale this is
+    // overwritten anyway, but when nothing writes it (all weights zero, as in
+    // a still preview) multiplying again every frame would compound forever.
+    const applied = bodyScale.current;
+    if (extras) {
+      extras.chest?.scale.divideScalar(applied.chest);
+      extras.head?.scale.divideScalar(applied.head);
+    }
+
     rig.mixer.update(delta);
+
+    // The head inherits the chest's scale through the neck, so it is divided
+    // back out.
+    if (extras) {
+      const upper = 1 + 0.08 * avatar.upper;
+      const head = (1 + 0.1 * avatar.headSize) / upper;
+      extras.chest?.scale.multiplyScalar(upper);
+      extras.head?.scale.multiplyScalar(head);
+      applied.chest = upper;
+      applied.head = head;
+    }
   });
 
   return (

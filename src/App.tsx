@@ -68,6 +68,17 @@ import type { DirectoryHandle } from './net/directory';
 import { useStore } from './state/store';
 import type { UiScreen } from './state/store';
 import { CustomizeScreen } from './ui/CustomizeScreen';
+import { CreatorScreen } from './ui/career/CreatorScreen';
+import { CareerHub } from './ui/career/CareerHub';
+import { RewardsScreen } from './ui/career/RewardsScreen';
+import { PortraitStudio } from './ui/portraits';
+import './ui/career/career.css';
+import { useCareer } from './career/useCareer';
+import { displayName as careerName, effectiveAttributes } from './career/career';
+import type { MatchResult } from './career/career';
+import { aiDifficulty, fullName, rosterPlayer } from './career/roster';
+import type { Attributes } from './game/rules';
+import { DEFAULT_ATTRIBUTES } from './game/rules';
 import type {
   GameEvent,
   GameSnapshot,
@@ -105,9 +116,29 @@ const CALLOUTS: Record<string, string> = {
  * The rules for a quick match or a hosted room: the chosen format, on the
  * venue's surface. Attributes stay equal, so online play is always fair.
  */
-function quickMatchConfig(): MatchConfig {
+function quickMatchConfig(attributes?: [Attributes, Attributes]): MatchConfig {
   const { format, venue } = useStore.getState();
-  return defaultConfig({ format: { ...FORMATS[format].format }, surface: VENUE_SURFACE[venue] });
+  return defaultConfig({
+    format: { ...FORMATS[format].format },
+    surface: VENUE_SURFACE[venue],
+    ...(attributes ? { attributes } : {}),
+  });
+}
+
+/** A career match: the story length setting, on the venue's surface, with real attributes. */
+function careerMatchConfig(attributes: [Attributes, Attributes]): MatchConfig {
+  const { storyLength, venue } = useStore.getState();
+  const format = storyLength === 'full' ? FORMATS.full.format : FORMATS.short.format;
+  return defaultConfig({ format: { ...format }, surface: VENUE_SURFACE[venue], attributes });
+}
+
+/*
+ * Development builds only: the two stores on window, so browser tests can
+ * reach states (a finished match, a levelled career) without playing to them.
+ * Stripped from production builds by Vite.
+ */
+if (import.meta.env.DEV && typeof window !== 'undefined') {
+  (window as unknown as Record<string, unknown>).__maxtennis = { store: useStore, career: useCareer };
 }
 
 export default function App() {
@@ -448,14 +479,23 @@ export default function App() {
   const startAiMatch = useCallback(() => {
     initAudio();
     playUiClick();
-    const ai = createAi(difficulty, 1);
+    // The line-up picked in the collection: a roster player on either side
+    // brings their look, and their attributes and style, into the match.
+    const { quickAs, quickVs } = useStore.getState();
+    const as = quickAs ? rosterPlayer(quickAs) : undefined;
+    const vs = quickVs ? rosterPlayer(quickVs) : undefined;
+    const ai = createAi(difficulty, 1, vs?.style);
     aiRef.current = ai;
     setSide(0);
     setProfiles([
-      { ...profile, name: profile.name || 'You' },
-      { name: 'Computer', color: '#e8503a', avatar: COMPUTER_AVATAR },
+      as ? { name: fullName(as), color: as.color, avatar: as.avatar } : { ...profile, name: profile.name || 'You' },
+      vs ? { name: fullName(vs), color: vs.color, avatar: vs.avatar } : { name: 'Computer', color: '#e8503a', avatar: COMPUTER_AVATAR },
     ]);
-    buildEngine('authority', 0, (snapshot, s) => ai(snapshot, s), undefined, undefined, quickMatchConfig());
+    const attributes: [Attributes, Attributes] = [
+      as ? { ...as.attributes } : { ...DEFAULT_ATTRIBUTES },
+      vs ? { ...vs.attributes } : { ...DEFAULT_ATTRIBUTES },
+    ];
+    buildEngine('authority', 0, (snapshot, s) => ai(snapshot, s), undefined, undefined, quickMatchConfig(attributes));
     setMode('ai');
     setScreen('playing');
   }, [buildEngine, difficulty, profile, setMode, setProfiles, setScreen, setSide]);
@@ -484,6 +524,32 @@ export default function App() {
     setMode('practice');
     setScreen('playing');
   }, [buildEngine, profile, setMode, setProfiles, setScreen, setSide]);
+
+  /** Set when a career match has been written to the career, so it is only recorded once. */
+  const careerRecorded = useRef(false);
+
+  const startCareerMatch = useCallback(() => {
+    const { career, opponentId } = useCareer.getState();
+    const opponent = opponentId ? rosterPlayer(opponentId) : undefined;
+    if (!career || !opponent) {
+      setScreen(career ? 'career' : 'menu');
+      return;
+    }
+    initAudio();
+    playUiClick();
+    careerRecorded.current = false;
+    const ai = createAi(aiDifficulty(opponent.tier), 1, opponent.style);
+    aiRef.current = ai;
+    setSide(0);
+    setProfiles([
+      { name: career.identity.nickname || careerName(career), color: career.color, avatar: career.avatar },
+      { name: fullName(opponent), color: opponent.color, avatar: opponent.avatar },
+    ]);
+    const config = careerMatchConfig([effectiveAttributes(career), { ...opponent.attributes }]);
+    buildEngine('authority', 0, (snapshot, s) => ai(snapshot, s), undefined, undefined, config);
+    setMode('career');
+    setScreen('playing');
+  }, [buildEngine, setMode, setProfiles, setScreen, setSide]);
 
   // --- Venue vote --------------------------------------------------------
 
@@ -579,7 +645,7 @@ export default function App() {
 
   /** Solo games (vs the computer, practice): a vote of one, picked here. */
   const openSoloVote = useCallback(
-    (kind: 'ai' | 'practice') => {
+    (kind: 'ai' | 'practice' | 'career') => {
       initAudio();
       playUiClick();
       clearVoteTimer();
@@ -607,6 +673,7 @@ export default function App() {
         voteTimerRef.current = window.setTimeout(() => {
           voteTimerRef.current = null;
           if (vote.solo === 'practice') startPractice();
+          else if (vote.solo === 'career') startCareerMatch();
           else startAiMatch();
         }, SOLO_PAUSE_MS);
         return;
@@ -619,7 +686,7 @@ export default function App() {
       setVote({ votes: [vote.votes[0], venue] });
       guestRef.current?.send({ kind: 'vote', venue });
     },
-    [hostCastVote, startAiMatch, startPractice],
+    [hostCastVote, startAiMatch, startCareerMatch, startPractice],
   );
 
   const startHosting = useCallback(async () => {
@@ -875,16 +942,30 @@ export default function App() {
 
   const exitToMenu = useCallback(() => {
     playUiClick();
+    // Leaving a career match (or its venue pick) goes back to the career hub.
+    // An unfinished match is simply not recorded: no penalty for quitting.
+    const { mode, vote, screen: current } = useStore.getState();
+    const backToCareer = mode === 'career' || (current === 'vote' && vote.solo === 'career');
     teardown();
     // Do not let a cheer or a call carry over into the menu.
     resetCrowd();
     hushUmpire();
     useStore.getState().reset();
-  }, [teardown]);
+    if (backToCareer && useCareer.getState().career) setScreen('career');
+  }, [setScreen, teardown]);
 
   /** Rematch: every match starts with a venue vote, rematches included. */
   const rematch = useCallback(() => {
     const currentMode = useStore.getState().mode;
+    if (currentMode === 'career') {
+      playUiClick();
+      teardown();
+      resetCrowd();
+      hushUmpire();
+      useStore.getState().reset();
+      setScreen(useCareer.getState().lastRewards ? 'rewards' : 'career');
+      return;
+    }
     if (currentMode === 'ai' || currentMode === 'practice') {
       openSoloVote(currentMode);
       return;
@@ -896,12 +977,53 @@ export default function App() {
     }
     // Guest: ask the host, who opens the vote for both of us.
     guestRef.current?.send({ kind: 'rematch' });
-  }, [hostOpenVote, openSoloVote]);
+  }, [hostOpenVote, openSoloVote, setScreen, teardown]);
 
-  // Move to the end screen when the match is decided.
+  // Move to the end screen when the match is decided. A career match is
+  // recorded right here, once, so the result is saved even if the player
+  // closes the page on the end screen.
   useEffect(() => {
-    if (storeWinner !== null && screen === 'playing') setScreen('match-over');
+    if (storeWinner === null || screen !== 'playing') return;
+    if (useStore.getState().mode === 'career' && !careerRecorded.current) {
+      careerRecorded.current = true;
+      const snapshot = engineRef.current?.snapshot;
+      const opponentId = useCareer.getState().opponentId;
+      if (snapshot && opponentId) {
+        const mine = snapshot.stats[0];
+        const result: MatchResult = {
+          opponentId,
+          won: storeWinner === 0,
+          sets: snapshot.match.setScores.map(([a, b]) => [a, b] as [number, number]),
+          surface: snapshot.config.surface,
+          aces: mine.aces,
+          doubleFaults: mine.doubleFaults,
+          perfectShots: mine.perfectShots,
+          winners: mine.winners,
+        };
+        useCareer.getState().recordMatch(result);
+      }
+    }
+    setScreen('match-over');
   }, [screen, setScreen, storeWinner]);
+
+  // --- Career navigation ---------------------------------------------------
+
+  const openCreator = useCallback(() => {
+    playUiClick();
+    setScreen('creator');
+  }, [setScreen]);
+
+  const openCareer = useCallback(() => {
+    playUiClick();
+    if (useCareer.getState().career) setScreen('career');
+    else setScreen('creator');
+  }, [setScreen]);
+
+  const openCollection = useCallback(() => {
+    playUiClick();
+    useStore.getState().setMenuPage('players');
+    setScreen('menu');
+  }, [setScreen]);
 
   if (unsupported && screen !== 'menu') return <UnsupportedScreen />;
 
@@ -940,6 +1062,8 @@ export default function App() {
           onJoinRoom={joinListedRoom}
           onHost={() => void startHosting()}
           onPractice={() => openSoloVote('practice')}
+          onNewCareer={openCreator}
+          onContinueCareer={openCareer}
         />
       )}
       {screen === 'vote' && <VoteScreen onVote={castVote} onLeave={exitToMenu} />}
@@ -968,8 +1092,48 @@ export default function App() {
         <LobbyScreen onStart={beginHostedMatch} onCancel={exitToMenu} />
       )}
       {screen === 'match-over' && (
-        <MatchOverScreen onRematch={rematch} onExit={exitToMenu} />
+        <MatchOverScreen onRematch={rematch} onExit={exitToMenu} career={gameMode === 'career'} />
       )}
+      {screen === 'creator' && (
+        <CreatorScreen
+          replacing={useCareer.getState().career !== null}
+          onCancel={() => {
+            playUiClick();
+            setScreen('menu');
+          }}
+          onCreate={(result) => {
+            useCareer.getState().create(result);
+            setScreen('career');
+          }}
+        />
+      )}
+      {screen === 'career' && (
+        <CareerHub
+          onPlay={(opponentId) => {
+            useCareer.getState().setOpponent(opponentId);
+            openSoloVote('career');
+          }}
+          onCollection={openCollection}
+          onMenu={() => {
+            playUiClick();
+            setScreen('menu');
+          }}
+          onNewCareer={openCreator}
+        />
+      )}
+      {screen === 'rewards' && (
+        <RewardsScreen
+          onContinue={() => {
+            useCareer.getState().clearRewards();
+            setScreen('career');
+          }}
+          onCollection={() => {
+            useCareer.getState().clearRewards();
+            openCollection();
+          }}
+        />
+      )}
+      <PortraitStudio />
     </div>
   );
 }

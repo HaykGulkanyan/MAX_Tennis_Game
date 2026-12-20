@@ -14,7 +14,42 @@ import { FORMATS, FORMAT_IDS } from '../../game/rules';
 import { useStore } from '../../state/store';
 import { CourtLines, PageTitle, PlayIcon } from './chrome';
 import type { SiteActions } from './chrome';
-import { rosterEntry } from './roster';
+import { PlayerArt } from './art';
+import { fullName, rosterPlayer } from '../../career/roster';
+
+/** Who plays whom in a quick match, as picked in the collection. */
+function Lineup(props: { onChange: () => void }): React.ReactElement {
+  const quickAs = useStore((s) => s.quickAs);
+  const quickVs = useStore((s) => s.quickVs);
+  const profile = useStore((s) => s.profile);
+  const setQuickVs = useStore((s) => s.setQuickVs);
+  const setQuickAs = useStore((s) => s.setQuickAs);
+  const as = quickAs ? rosterPlayer(quickAs) : undefined;
+  const vs = quickVs ? rosterPlayer(quickVs) : undefined;
+  const me = as ? fullName(as) : profile.avatar.character === 'max' ? 'Max' : profile.name.trim() || 'Your player';
+  return (
+    <div className="st-lineup">
+      <p className="st-label">Line-up</p>
+      <p className="st-small">
+        <span className="st-strong">{me}</span>
+        {as && (
+          <button type="button" className="st-textlink st-x" aria-label="Play as your own player" onClick={() => setQuickAs(null)}>
+            ×
+          </button>
+        )}{' '}
+        vs <span className="st-strong">{vs ? fullName(vs) : 'Computer'}</span>
+        {vs && (
+          <button type="button" className="st-textlink st-x" aria-label="Play the generic computer" onClick={() => setQuickVs(null)}>
+            ×
+          </button>
+        )}
+      </p>
+      <button type="button" className="st-textlink st-small" onClick={props.onChange}>
+        Pick players from the collection →
+      </button>
+    </div>
+  );
+}
 
 const DIFFICULTIES: { value: Difficulty; label: string; note: string }[] = [
   { value: 'easy', label: 'Easy', note: 'The computer is slow to react and aims down the middle.' },
@@ -133,6 +168,8 @@ export function PlayPage(props: { actions: SiteActions }): React.ReactElement {
   const note = DIFFICULTIES.find((d) => d.value === difficulty)?.note ?? '';
   const format = useStore((s) => s.format);
   const setFormat = useStore((s) => s.setFormat);
+  const quickAs = useStore((s) => s.quickAs);
+  const quickVs = useStore((s) => s.quickVs);
 
   return (
     <>
@@ -158,9 +195,9 @@ export function PlayPage(props: { actions: SiteActions }): React.ReactElement {
             </label>
           </div>
           <div className="st-vs" aria-hidden="true">
-            <img src={rosterEntry('headband')?.image} alt="" />
+            <PlayerArt id={quickAs ?? 'max'} />
             <span className="st-vs-badge">VS</span>
-            <img src={rosterEntry('blue')?.image} alt="" />
+            <PlayerArt id={quickVs ?? 'nia-okafor'} />
           </div>
         </div>
       </section>
@@ -192,6 +229,7 @@ export function PlayPage(props: { actions: SiteActions }): React.ReactElement {
                 {note}
               </p>
             </div>
+            <Lineup onChange={() => actions.go('players')} />
             <button type="button" className="st-btn st-btn-lime st-btn-block" onClick={actions.onPlayAi}>
               <PlayIcon />
               Pick a court and play

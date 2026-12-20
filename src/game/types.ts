@@ -290,7 +290,7 @@ export type ConnectionStatus =
   | 'error'
   | 'closed';
 
-export type GameMode = 'menu' | 'ai' | 'host' | 'guest' | 'spectator' | 'practice';
+export type GameMode = 'menu' | 'ai' | 'host' | 'guest' | 'spectator' | 'practice' | 'career';
 
 /** AI opponent strength. */
 export type Difficulty = 'easy' | 'medium' | 'hard';

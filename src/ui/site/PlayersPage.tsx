@@ -1,99 +1,289 @@
 /**
- * Players: pick who you play as, fighting-game style. One player stands
- * large; the roster beside him switches who is shown. Choosing a player sets
- * your character for real (it is saved with the rest of your profile), so the
- * next match is played as him. Players the game does not have yet are shown
- * as coming soon. Below, your name and the way into the full Customize screen.
+ * Players: the collection. Max and 24 original players in six tiers.
+ *
+ * Players are unlocked through the career (wins, levels, aces, beating a
+ * rival...). Locked ones show as a silhouette with what it takes and how far
+ * along you are. Without a career, the three starting players are open.
+ *
+ * Pick a player to see them in 3D with their attributes and story, then
+ * "Play as" or "Play against" them in a quick match. Below, the locker room
+ * for your own Quick Match player.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type React from 'react';
 
+import { DEFAULT_AVATAR } from '../../game/avatar';
+import { DEFAULT_ATTRIBUTES } from '../../game/rules';
+import { nationality } from '../../career/catalog';
+import { describe, progressToward } from '../../career/requirements';
+import { useUnlocked } from '../career/useUnlocked';
+import type { Progress } from '../../career/requirements';
+import { ROSTER_PLAYERS, TIERS, TIER_INFO, fullName, overall, rosterPlayer } from '../../career/roster';
+import type { RosterPlayer, Tier } from '../../career/roster';
+import { useCareer } from '../../career/useCareer';
 import { useStore } from '../../state/store';
+import { playUiClick } from '../../audio/sfx';
+import { AvatarPreview } from '../career/AvatarPreview';
+import { AttributeBars } from '../career/controls';
+import { STYLE_LABELS } from '../career/labels';
+import { Portrait } from '../portraits';
 import { CourtLines, PageTitle } from './chrome';
 import type { SiteActions } from './chrome';
-import { ROSTER, isPlayable, rosterEntry } from './roster';
+
+const MAX_ID = 'max';
+const MAX_COLOR = '#e8503a';
+
+
+const nameOf = (id: string) => {
+  const p = rosterPlayer(id);
+  return p ? fullName(p) : id;
+};
+
+type Filter = 'all' | Tier;
+
+function MaxDetail(props: { onPlayAs: () => void; chosen: boolean }): React.ReactElement {
+  return (
+    <div className="col-detail-info">
+      <span className="tier-pill" style={{ color: '#d8f224' }}>
+        The original
+      </span>
+      <h2 className="col-detail-name">Max</h2>
+      <p className="st-lead">The original. Junior racket, big heart, never gives up on a ball. Always in the collection.</p>
+      <AttributeBars attributes={DEFAULT_ATTRIBUTES} compact />
+      <div className="st-actions">
+        <button type="button" className="st-btn st-btn-lime" onClick={props.onPlayAs}>
+          {props.chosen ? 'Playing as Max' : 'Play as Max'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PlayerDetail(props: {
+  p: RosterPlayer;
+  unlocked: boolean;
+  progress: Progress;
+  isAs: boolean;
+  isVs: boolean;
+  onPlayAs: () => void;
+  onPlayVs: () => void;
+  onPlay: () => void;
+}): React.ReactElement {
+  const { p, unlocked } = props;
+  const nation = nationality(p.nationality);
+  const req = progressToward(p.unlock, props.progress);
+  return (
+    <div className="col-detail-info">
+      <span className="tier-pill" style={{ color: TIER_INFO[p.tier].color }}>
+        {TIER_INFO[p.tier].label}
+      </span>
+      <h2 className="col-detail-name">{unlocked ? fullName(p) : '???'}</h2>
+      {unlocked ? (
+        <>
+          <p className="st-muted">
+            &ldquo;{p.nickname}&rdquo; · {nation.flag} {nation.name} · Age {p.age} · {STYLE_LABELS[p.style]} · OVR{' '}
+            {overall(p.attributes)}
+          </p>
+          <p className="st-lead col-bio">{p.bio}</p>
+          <p className="col-quote">&ldquo;{p.quote}&rdquo;</p>
+          <div className="col-traits">
+            <div>
+              <span className="cr-label">Strengths</span>
+              <ul>
+                {p.strengths.map((s) => (
+                  <li key={s}>+ {s}</li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <span className="cr-label">Weaknesses</span>
+              <ul>
+                {p.weaknesses.map((s) => (
+                  <li key={s}>− {s}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          <AttributeBars attributes={p.attributes} compact />
+          <div className="st-actions">
+            <button type="button" className={`st-btn ${props.isAs ? 'st-btn-lime' : 'st-btn-outline-blue'}`} onClick={props.onPlayAs}>
+              {props.isAs ? '✓ Playing as' : 'Play as'} {p.firstName}
+            </button>
+            <button type="button" className={`st-btn ${props.isVs ? 'st-btn-lime' : 'st-btn-outline-blue'}`} onClick={props.onPlayVs}>
+              {props.isVs ? '✓ Opponent' : 'Play against'} {p.firstName}
+            </button>
+            <button type="button" className="st-btn st-btn-lime" onClick={props.onPlay}>
+              Play now
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="st-lead">A {TIER_INFO[p.tier].label.toLowerCase()} player you have not met yet.</p>
+          <div className="col-lock">
+            <span className="col-lock-icon" aria-hidden="true">
+              🔒
+            </span>
+            <div>
+              <span className="st-strong st-block">{describe(p.unlock, nameOf)}</span>
+              <span className="col-progress" role="progressbar" aria-valuemin={0} aria-valuemax={req.need} aria-valuenow={req.have}>
+                <span style={{ width: `${(req.have / req.need) * 100}%` }} />
+              </span>
+              <span className="st-muted st-small">
+                {req.have} / {req.need}
+              </span>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 export function PlayersPage(props: { actions: SiteActions; initial: string | null }): React.ReactElement {
   const { actions } = props;
   const profile = useStore((s) => s.profile);
   const setAvatar = useStore((s) => s.setAvatar);
   const setProfile = useStore((s) => s.setProfile);
-  const current = profile.avatar.character;
-
-  // Whom the big picture shows: the one picked on Home, else who you play as.
-  const [viewing, setViewing] = useState<string>(
-    () => props.initial ?? (rosterEntry(current) ? current : 'max'),
+  const quickAs = useStore((s) => s.quickAs);
+  const quickVs = useStore((s) => s.quickVs);
+  const setQuickAs = useStore((s) => s.setQuickAs);
+  const setQuickVs = useStore((s) => s.setQuickVs);
+  const hasCareer = useCareer((s) => s.career !== null);
+  const markSeen = useCareer((s) => s.markCollectionSeen);
+  const { unlocked, progress, fresh } = useUnlocked();
+  const [filter, setFilter] = useState<Filter>('all');
+  const [viewing, setViewing] = useState<string>(() =>
+    props.initial && (props.initial === MAX_ID || rosterPlayer(props.initial)) ? props.initial : MAX_ID,
   );
 
-  const index = Math.max(0, ROSTER.findIndex((p) => p.id === viewing));
-  const shown = ROSTER[index];
-  const playable = isPlayable(shown.id);
-  const chosen = current === shown.id;
-  const short = shown.name.replace(/^The /, '');
+  // "New" badges are shown for this visit, then cleared.
+  useEffect(() => () => markSeen(), [markSeen]);
 
-  const choose = () => {
-    if (isPlayable(shown.id)) setAvatar({ character: shown.id });
+  const shown = rosterPlayer(viewing);
+  const isMax = viewing === MAX_ID;
+  const open = isMax || unlocked.has(viewing);
+  const list = ROSTER_PLAYERS.filter((p) => filter === 'all' || p.tier === filter);
+  const unlockedCount = ROSTER_PLAYERS.filter((p) => unlocked.has(p.id)).length;
+
+  const pick = (id: string) => {
+    playUiClick();
+    setViewing(id);
+  };
+  const playAs = (id: string | null) => {
+    playUiClick();
+    setQuickAs(id);
+    if (id === null) setAvatar({ character: 'max' });
   };
 
   return (
     <>
-      <section className="st-band st-select" aria-labelledby="players-title">
+      <section className="st-band st-select col-band" aria-labelledby="players-title">
         <CourtLines variant="left" />
-        <div className="st-wrap st-select-row">
-          <div className="st-select-art">
-            <span className="st-select-num" aria-hidden="true">
-              {String(index + 1).padStart(2, '0')}
-            </span>
-            <span className="st-floor" aria-hidden="true" />
-            <img key={shown.id} src={shown.image} alt={`${shown.name}, standing in tennis kit`} className="st-select-img" />
+        <div className="st-wrap">
+          <div className="col-head">
+            <div>
+              <p className="st-kicker">
+                Player collection · {unlockedCount + 1} / {ROSTER_PLAYERS.length + 1} unlocked
+              </p>
+              <PageTitle id="players-title" className="col-title">
+                Players
+              </PageTitle>
+            </div>
+            <div className="col-filters" role="group" aria-label="Tier">
+              {(['all', ...TIERS] as Filter[]).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={filter === t ? 'cr-chip is-on' : 'cr-chip'}
+                  aria-pressed={filter === t}
+                  onClick={() => setFilter(t)}
+                >
+                  {t === 'all' ? 'All' : TIER_INFO[t].label}
+                </button>
+              ))}
+            </div>
           </div>
-
-          <div className="st-select-info">
-            <p className="st-kicker">
-              Choose your player · {String(index + 1).padStart(2, '0')} / {ROSTER.length}
+          {!hasCareer && (
+            <p className="st-muted col-hint">
+              Start a career to unlock the other 21 players: each one has their own challenge.
             </p>
-            <PageTitle id="players-title" className="st-select-name">
-              {shown.name}
-            </PageTitle>
-            <p className="st-lead st-select-blurb" aria-live="polite">
-              {shown.blurb}
-            </p>
+          )}
 
-            <ul className="st-roster-grid" aria-label="Players">
-              {ROSTER.map((p) => (
-                <li key={p.id}>
+          <div className="col-layout">
+            <div className="col-detail">
+              {open ? (
+                <AvatarPreview
+                  key={viewing}
+                  color={isMax ? MAX_COLOR : shown!.color}
+                  avatar={isMax ? DEFAULT_AVATAR : shown!.avatar}
+                  className="col-preview"
+                />
+              ) : (
+                <div className="col-preview col-preview-locked">
+                  <Portrait color={shown!.color} avatar={shown!.avatar} framing="full" silhouette alt="Locked player" />
+                </div>
+              )}
+              {isMax ? (
+                <MaxDetail onPlayAs={() => playAs(null)} chosen={quickAs === null && profile.avatar.character === 'max'} />
+              ) : (
+                <PlayerDetail
+                  p={shown!}
+                  unlocked={open}
+                  progress={progress}
+                  isAs={quickAs === viewing}
+                  isVs={quickVs === viewing}
+                  onPlayAs={() => playAs(quickAs === viewing ? null : viewing)}
+                  onPlayVs={() => {
+                    playUiClick();
+                    setQuickVs(quickVs === viewing ? null : viewing);
+                  }}
+                  onPlay={() => {
+                    if (quickAs !== viewing) setQuickVs(viewing);
+                    actions.onPlayAi();
+                  }}
+                />
+              )}
+            </div>
+
+            <ul className="col-grid" aria-label="Players">
+              {filter === 'all' && (
+                <li>
                   <button
                     type="button"
-                    className="st-thumb"
-                    aria-pressed={p.id === shown.id}
-                    aria-label={`${p.name}${p.id === current ? ', your player' : ''}${isPlayable(p.id) ? '' : ', coming soon'}`}
-                    onClick={() => setViewing(p.id)}
+                    className="col-card"
+                    aria-pressed={isMax}
+                    aria-label="Max"
+                    onClick={() => pick(MAX_ID)}
                   >
-                    <img src={p.image} alt="" />
-                    {p.id === current && <span className="st-thumb-badge">You</span>}
-                    {!isPlayable(p.id) && <span className="st-thumb-soon">Soon</span>}
+                    <Portrait color={MAX_COLOR} avatar={DEFAULT_AVATAR} />
+                    <span className="col-card-name">Max</span>
                   </button>
                 </li>
-              ))}
-            </ul>
-
-            <div className="st-actions">
-              {!playable ? (
-                <button type="button" className="st-btn st-btn-lime st-btn-lg" disabled>
-                  {short} is coming soon
-                </button>
-              ) : chosen ? (
-                <button type="button" className="st-btn st-btn-lime st-btn-lg" onClick={() => actions.go('play')}>
-                  Play as {short}
-                </button>
-              ) : (
-                <button type="button" className="st-btn st-btn-lime st-btn-lg" onClick={choose}>
-                  Choose {short}
-                </button>
               )}
-              {chosen && playable && <span className="st-chosen">Your player</span>}
-            </div>
+              {list.map((p) => {
+                const isOpen = unlocked.has(p.id);
+                return (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      className={`col-card ${isOpen ? '' : 'is-locked'}`}
+                      style={{ '--tier': TIER_INFO[p.tier].color } as React.CSSProperties}
+                      aria-pressed={p.id === viewing}
+                      aria-label={isOpen ? fullName(p) : `Locked ${TIER_INFO[p.tier].label} player`}
+                      onClick={() => pick(p.id)}
+                    >
+                      <Portrait color={p.color} avatar={p.avatar} silhouette={!isOpen} />
+                      <span className="col-card-name">{isOpen ? p.firstName : '???'}</span>
+                      {fresh.has(p.id) && <span className="col-new">New</span>}
+                      {quickAs === p.id && <span className="col-badge">You</span>}
+                      {quickVs === p.id && <span className="col-badge col-badge-vs">VS</span>}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         </div>
       </section>
@@ -102,11 +292,11 @@ export function PlayersPage(props: { actions: SiteActions; initial: string | nul
         <div className="st-locker-copy">
           <p className="st-kicker">Locker room</p>
           <h2 id="locker-title" className="st-display st-h2">
-            Make it yours
+            Your Quick Match player
           </h2>
           <p className="st-lead">
-            Build your own player from scratch: hair, skin, shirt design, shoes, face, a cap or a headband, and your
-            racket colour. Your look is saved in this browser, and your opponent sees it in online matches.
+            Build your own player for quick matches and online play: hair, face, body, kit, racket. Your look is saved
+            in this browser, and your opponent sees it online. Your career player is made separately, in New career.
           </p>
         </div>
         <div className="st-card st-card-lime st-locker-card">
@@ -122,12 +312,14 @@ export function PlayersPage(props: { actions: SiteActions; initial: string | nul
               onChange={(e) => setProfile({ name: e.target.value })}
             />
           </label>
-          <div className={`st-custom-row ${current === 'custom' ? 'is-on' : ''}`}>
+          <div className={`st-custom-row ${profile.avatar.character === 'custom' && quickAs === null ? 'is-on' : ''}`}>
             <span className="st-custom-dot" style={{ backgroundColor: profile.color }} aria-hidden="true" />
             <span>
               <span className="st-strong st-block">Your own player</span>
               <span className="st-muted st-small">
-                {current === 'custom' ? 'You are playing as your own player.' : 'Design every detail in the locker room.'}
+                {profile.avatar.character === 'custom' && quickAs === null
+                  ? 'You are playing as your own player.'
+                  : 'Design every detail in the locker room.'}
               </span>
             </span>
           </div>
@@ -136,6 +328,7 @@ export function PlayersPage(props: { actions: SiteActions; initial: string | nul
               type="button"
               className="st-btn st-btn-lime"
               onClick={() => {
+                setQuickAs(null);
                 setAvatar({ character: 'custom' });
                 actions.onCustomize();
               }}
