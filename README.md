@@ -103,22 +103,37 @@ a live 3D preview (Front, Side, Back and Face angles; drag to turn):
    player or serve-and-volley specialist, each with its own starting attributes
 7. **Review**, then **Start career**
 
-The career hub then shows your level, XP, record, credits and development
-points, with four tabs:
+The career hub shows your level, XP, record, credits and development points,
+the story, and a **city map** with six places to walk into:
 
-- **Next match:** three opponents picked for you, one easier, one about even
-  and one harder. Stronger opponents pay more XP and prize money. A loss still
-  pays something, and nothing is lost by quitting a match halfway.
-- **Training:** spend development points (3 per level) on ten attributes:
-  forehand, backhand, serve, volley, speed, stamina, accuracy, power, reflexes
-  and consistency. Higher values cost more, up to 99.
-- **Locker:** rackets change your attributes while equipped; outfits change
-  your look. Some are bought with credits, some are earned.
-- **Achievements:** your career numbers and milestones.
+- **Home:** sleep until tomorrow, and change your outfit.
+- **Academy:** practice matches against three opponents picked for you, one
+  easier, one about even and one harder.
+- **Training courts:** ten drills, each a short timing game that raises two
+  attributes; also where you spend development points.
+- **Sports store:** buy rackets (which change your attributes) and outfits.
+- **Tennis center:** world rankings, achievements and your player collection.
+- **Stadium:** story tournaments, and the Sunday Showdown: one match a week
+  for double prize money.
 
-Attributes really change the tennis: shot speed, error, reach and stamina all
-come from them. Career matches are one short set (first to 4 games) by default;
-**Settings** switches them to full six-game sets.
+Story missions show up on the map where they happen. Paris opens in chapter 4
+and Sydney in chapter 5; free matches are played in the city you are in.
+
+**Days and energy.** Matches and drills use energy; sleeping gives it back.
+Being tired only makes drills less effective. It never stops you playing, and
+the story always waits.
+
+**The phone** has messages from the people you meet (your replies change how
+close you are), the Rally news feed, a calendar, and your stats and ranking.
+
+You earn 3 development points per level, for ten attributes: forehand,
+backhand, serve, volley, speed, stamina, accuracy, power, reflexes and
+consistency. Higher values cost more, up to 99. Attributes really change the
+tennis: shot speed, error, reach and stamina all come from them. Stronger
+opponents pay more XP and prize money, and a loss still pays something.
+
+Career matches are one short set (first to 4 games) by default; **Settings**
+switches them to full six-game sets.
 
 The career saves itself after every change, with a backup of the save before
 it. If a save cannot be read, the backup is loaded and the hub says so.
@@ -205,6 +220,7 @@ The rules engine has a headless check suite. Run it with:
 npm run check        # everything: rules, network guest, career, full AI matches
 npm run check:sim    # the rules engine
 npm run check:story  # story script and rules: plays the whole story many ways
+npm run check:world  # days, energy, training, travel, phone and rankings
 npm run check:career # career rules: XP, levels, unlocks, shop, save and recovery
 npm run check:match  # whole AI-vs-AI matches on every surface and format
 ```

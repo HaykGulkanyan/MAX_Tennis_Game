@@ -57,7 +57,7 @@ function Rewards(props: { m: Mission }) {
   );
 }
 
-function MissionCard(props: {
+export function MissionCard(props: {
   m: Mission;
   career: Career;
   big?: boolean;

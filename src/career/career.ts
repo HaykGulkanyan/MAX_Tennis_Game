@@ -12,6 +12,8 @@ import type { Avatar } from '../game/avatar';
 import { SHIRT_COLORS } from '../game/constants';
 import { ATTRIBUTE_KEYS, sanitizeAttributes } from '../game/rules';
 import type { AttributeKey, Attributes, Surface } from '../game/rules';
+import { VENUES } from '../game/venues';
+import type { Venue } from '../game/venues';
 import { ITEMS, MAX_AGE, MIN_AGE, PLAYSTYLES, PLAYSTYLE_INFO, STARTER_ITEMS, item } from './catalog';
 import type { Playstyle } from './catalog';
 import { ROSTER_PLAYERS, TIER_INFO, rosterPlayer } from './roster';
@@ -90,7 +92,29 @@ export type Career = {
   achievements: string[];
   history: MatchLog[];
   story: StoryState;
+  world: WorldState;
 };
+
+/** Life between matches: the rules live in world/world.ts, the save shape here. */
+export type WorldState = {
+  /** Days since the career began, from 1. */
+  day: number;
+  /** 0-100. */
+  energy: number;
+  city: Venue;
+  /** Progress toward the next point of each trained attribute, 0-100. */
+  training: Partial<Record<AttributeKey, number>>;
+  /** The day of the last Sunday Showdown played; 0 for none. */
+  showdownDay: number;
+  /** Messages received, oldest first, with the reply sent (its index). */
+  inbox: { id: string; day: number; read: boolean; reply: number | null }[];
+  /** Posts that have appeared, oldest first. */
+  feed: { id: string; day: number }[];
+};
+
+export function emptyWorld(): WorldState {
+  return { day: 1, energy: 100, city: 'beach', training: {}, showdownDay: 0, inbox: [], feed: [] };
+}
 
 /** Story progress: the rules live in story/story.ts, the save shape here. */
 export type StoryState = {
@@ -182,6 +206,7 @@ export function newCareer(input: NewCareerInput, now = new Date()): Career {
     achievements: [],
     history: [],
     story: emptyStory(),
+    world: emptyWorld(),
   };
   // Starting players and starter items.
   return applyUnlocks(career).career;
@@ -292,6 +317,39 @@ export function sanitizeStory(raw: unknown): StoryState {
   };
 }
 
+export function sanitizeWorld(raw: unknown): WorldState {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const day = clampInt(r.day, 1, 1e6, 1);
+  const training: WorldState['training'] = {};
+  const t = numberMap(r.training, 0, 100);
+  for (const key of ATTRIBUTE_KEYS) if (t[key] !== undefined) training[key] = t[key];
+  /** Dated entries, each id once. */
+  const dated = (list: unknown) => {
+    const seen = new Set<string>();
+    return (Array.isArray(list) ? list.slice(0, 500) : []).flatMap((e: unknown) => {
+      if (!e || typeof e !== 'object') return [];
+      const x = e as Record<string, unknown>;
+      if (typeof x.id !== 'string' || seen.has(x.id)) return [];
+      seen.add(x.id);
+      return [{ raw: x, id: x.id.slice(0, 60), day: clampInt(x.day, 1, day, 1) }];
+    });
+  };
+  return {
+    day,
+    energy: clampInt(r.energy, 0, 100, 100),
+    city: (VENUES as readonly unknown[]).includes(r.city) ? (r.city as Venue) : 'beach',
+    training,
+    showdownDay: clampInt(r.showdownDay, 0, day, 0),
+    inbox: dated(r.inbox).map((e) => ({
+      id: e.id,
+      day: e.day,
+      read: e.raw.read === true,
+      reply: typeof e.raw.reply === 'number' ? clampInt(e.raw.reply, 0, 9, 0) : null,
+    })),
+    feed: dated(r.feed).map(({ id, day: d }) => ({ id, day: d })),
+  };
+}
+
 /**
  * Accept a career from storage. Returns null only when there is nothing
  * recognisable at all; anything else is repaired field by field.
@@ -329,6 +387,7 @@ export function sanitizeCareer(raw: unknown): Career | null {
     achievements: stringList(r.achievements, (id) => ACHIEVEMENTS.some((a) => a.id === id)),
     history: sanitizeHistory(r.history),
     story: sanitizeStory(r.story),
+    world: sanitizeWorld(r.world),
   };
   // The racket shown is always the racket equipped.
   career.avatar.racketModel = item(equipped)?.racketModel ?? 'club';

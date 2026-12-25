@@ -795,3 +795,8 @@
   .rw-unlock-img,
   .rw-flip.is-revealed { transition: none; }
 }
+@media (max-width: 560px) {
+  .hub-top { display: flex; flex-wrap: wrap; }
+  .hub-xp { flex: 1 1 100%; }
+  .hub-top > .cr-back { flex: 1 1 100%; text-align: left; }
+}

@@ -307,6 +307,24 @@ run, forehand, backhand, serve/overhead and celebration from that. The ball is
 struck on the same tick the swing starts, so swing clips start just before
 their contact frame, and the player winds up beforehand while the ball comes.
 
+## Phase 4: the city
+
+Rules are pure functions in `world/world.ts`, tested by `test/world.check.ts`;
+the save shape is `WorldState` in `career/career.ts`.
+
+- `world/phone.ts` — every message and post, each with the conditions that
+  deliver it. `useCareer`'s `commit` runs `deliver` after every change, so
+  nothing else has to remember to send anything.
+- Energy is gentle by design: nothing may be locked behind it.
+- `worldRank` follows the story's own claims (top ten after Sydney, number one
+  after beating Zara). Phase 5's tour should replace it, keeping those.
+- `ui/world/places.ts` — names, map positions, and who you meet where.
+- `ui/world/CityMap.tsx` — the map is drawn in code; the town is seeded, so it
+  is the same every time.
+- `ui/story/StageActor.tsx` is shared by cutscenes and places.
+- React effects that call `scrollIntoView` need braces: newer browsers return a
+  promise from it, which React would take for a clean-up function and crash.
+
 ## Venue maps
 
 The three venues are maps built **entirely by a script** in Blender, like the

@@ -76,6 +76,7 @@ import { Cutscene } from './ui/story/Cutscene';
 import { StoryScreen } from './ui/story/StoryScreen';
 import './ui/career/career.css';
 import './ui/story/story.css';
+import './ui/world/world.css';
 import { mission as storyMission } from './story/missions';
 import { activeRound } from './story/story';
 import type { Effects } from './story/types';
@@ -1210,11 +1211,17 @@ export default function App() {
       )}
       {screen === 'career' && (
         <CareerHub
-          onPlay={(opponentId) => {
-            useCareer.getState().setOpponent(opponentId);
-            useCareer.getState().setMatchKind('free');
-            openSoloVote('career');
+          onPlay={(opponentId, kind) => {
+            const store = useCareer.getState();
+            if (!store.career) return;
+            initAudio();
+            store.setOpponent(opponentId);
+            store.setMatchKind(kind);
+            // Played in the city you are in.
+            useStore.getState().setVenue(store.career.world.city);
+            startCareerMatch();
           }}
+          onMission={playMission}
           onStory={openStory}
           onCollection={openCollection}
           onMenu={() => {

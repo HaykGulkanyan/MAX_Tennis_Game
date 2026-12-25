@@ -28,6 +28,11 @@ import {
 } from '../story/story';
 import type { MissionSummary, StoryStep } from '../story/story';
 import type { Effects } from '../story/types';
+import { MATCH_ENERGY, afterFreeMatch, deliver, readThread, reply, rest, spendEnergy, train, travel } from '../world/world';
+import type { TrainingGain } from '../world/world';
+import type { Venue } from '../game/venues';
+
+export type MatchKind = 'free' | 'showdown' | 'story';
 
 export type CareerState = {
   career: Career | null;
@@ -41,8 +46,8 @@ export type CareerState = {
   lastResult: MatchResult | null;
   /** Roster id of the opponent picked for the next career match. */
   opponentId: string | null;
-  /** Whether the match being played is a free career match or a story mission's. */
-  matchKind: 'free' | 'story';
+  /** The match being played: a free one, the Sunday Showdown, or a story mission's. */
+  matchKind: MatchKind;
   /** The story part of the last rewards, if they came from a mission. */
   lastMission: MissionSummary | null;
   /** What the story does after the rewards screen: another round, or the outro. */
@@ -61,21 +66,30 @@ export type CareerState = {
   clearRewards: () => void;
   /** Start or continue a story mission; false if it cannot be played now. */
   beginMission: (id: string) => boolean;
-  setMatchKind: (kind: 'free' | 'story') => void;
+  setMatchKind: (kind: MatchKind) => void;
   /** A scene was watched: save its choices. Not for replays. */
   sceneWatched: (sceneId: string, effects: Effects[]) => void;
   /** A scene-only mission is over: reward it. */
   finishSceneMission: (id: string) => void;
   seeChapter: () => void;
   clearStoryStep: () => void;
+  /** Sleep until tomorrow. */
+  rest: () => void;
+  travel: (city: Venue) => void;
+  /** Finish a training drill; quality 0-1. */
+  train: (drillId: string, quality: number) => { gains: TrainingGain[]; tired: boolean };
+  readThread: (from: string) => void;
+  reply: (messageId: string, choice: number) => void;
 };
 
 const saves = new SaveManager();
 
 export const useCareer = create<CareerState>((set, get) => {
   /** Apply a change and save it. Unchanged careers are not rewritten. */
-  const commit = (next: Career) => {
-    if (next === get().career) return;
+  const commit = (changed: Career) => {
+    if (changed === get().career) return;
+    // Whatever changed, the phone may have something to say about it.
+    const next = deliver(changed);
     set({ career: next, saved: saves.save(next) });
   };
 
@@ -94,11 +108,12 @@ export const useCareer = create<CareerState>((set, get) => {
       const result = saves.load();
       set({
         loadStatus: result.status,
-        career: result.status === 'ok' || result.status === 'recovered' ? result.career : null,
+        // A save from before the phone existed catches up on its messages.
+        career: result.status === 'ok' || result.status === 'recovered' ? deliver(result.career) : null,
       });
     },
     create: (input) => {
-      const career = newCareer(input);
+      const career = deliver(newCareer(input));
       set({
         career,
         saved: saves.save(career),
@@ -152,12 +167,13 @@ export const useCareer = create<CareerState>((set, get) => {
       if (get().matchKind === 'story') {
         const story = recordStoryMatch(c, result);
         if (story) {
-          commit(story.career);
+          commit(spendEnergy(story.career, MATCH_ENERGY));
           set({ lastRewards: story.rewards, lastResult: result, lastMission: story.summary, storyStep: story.step });
           return story.rewards;
         }
       }
-      const { career, rewards } = applyMatchResult(c, result);
+      const played = applyMatchResult(c, result);
+      const { career, rewards } = afterFreeMatch(played.career, result, played.rewards, get().matchKind === 'showdown');
       commit(career);
       set({ lastRewards: rewards, lastResult: result, lastMission: null, storyStep: null });
       return rewards;
@@ -190,6 +206,29 @@ export const useCareer = create<CareerState>((set, get) => {
       if (c) commit(seeChapterCard(c));
     },
     clearStoryStep: () => set({ storyStep: null }),
+    rest: () => {
+      const c = get().career;
+      if (c) commit(rest(c));
+    },
+    travel: (city) => {
+      const c = get().career;
+      if (c) commit(travel(c, city));
+    },
+    train: (drillId, quality) => {
+      const c = get().career;
+      if (!c) return { gains: [], tired: false };
+      const { career, gains, tired } = train(c, drillId, quality);
+      commit(career);
+      return { gains, tired };
+    },
+    readThread: (from) => {
+      const c = get().career;
+      if (c) commit(readThread(c, from));
+    },
+    reply: (messageId, choice) => {
+      const c = get().career;
+      if (c) commit(reply(c, messageId, choice));
+    },
   };
 });
 
