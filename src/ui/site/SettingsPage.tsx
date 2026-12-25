@@ -11,7 +11,7 @@ import type { CameraMode } from '../../game/types';
 import { displayName } from '../../career/career';
 import { useCareer } from '../../career/useCareer';
 import { useStore } from '../../state/store';
-import type { CutsceneSettings, StoryLength } from '../../state/store';
+import type { CutsceneSettings, SoundSettings, StoryLength } from '../../state/store';
 import { CourtLines, PageTitle } from './chrome';
 import type { SiteActions } from './chrome';
 
@@ -33,9 +33,20 @@ const TEXT_SPEEDS: { value: CutsceneSettings['textSpeed']; label: string }[] = [
   { value: 'instant', label: 'Instant' },
 ];
 
+const VOLUMES: { key: keyof SoundSettings; label: string }[] = [
+  { key: 'music', label: 'Music' },
+  { key: 'effects', label: 'Game sounds' },
+  { key: 'voices', label: 'Voices' },
+];
+
 export function SettingsPage(props: { actions: SiteActions }): React.ReactElement {
   const umpireVoice = useStore((s) => s.umpireVoice);
   const setUmpireVoice = useStore((s) => s.setUmpireVoice);
+  const sound = useStore((s) => s.sound);
+  const setSound = useStore((s) => s.setSound);
+  const cinematics = useStore((s) => s.cinematics);
+  const setCinematics = useStore((s) => s.setCinematics);
+  const setOpening = useStore((s) => s.setOpening);
   const cameraMode = useStore((s) => s.cameraMode);
   const setCameraMode = useStore((s) => s.setCameraMode);
   const format = useStore((s) => s.format);
@@ -67,6 +78,20 @@ export function SettingsPage(props: { actions: SiteActions }): React.ReactElemen
             <h2 id="set-sound" className="st-card-title">
               Sound
             </h2>
+            {VOLUMES.map((v) => (
+              <label key={v.key} className="set-range">
+                <span className="st-strong">{v.label}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(sound[v.key] * 100)}
+                  onChange={(e) => setSound({ [v.key]: Number(e.target.value) / 100 })}
+                />
+                <output>{Math.round(sound[v.key] * 100)}</output>
+              </label>
+            ))}
             <div className="st-switch-row">
               <span>
                 <span className="st-strong">Chair umpire voice</span>
@@ -163,6 +188,33 @@ export function SettingsPage(props: { actions: SiteActions }): React.ReactElemen
                   {t.label}
                 </button>
               ))}
+            </div>
+          </section>
+
+          <section className="st-card set-card" aria-labelledby="set-cinema">
+            <h2 id="set-cinema" className="st-card-title">
+              Cinematics
+            </h2>
+            <div className="st-switch-row">
+              <span>
+                <span className="st-strong">Opening and player walk-ons</span>
+                <span className="st-muted st-small st-block">The film when the game starts, and the introductions before a match.</span>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cinematics}
+                aria-label="Opening and player walk-ons"
+                className={`st-switch ${cinematics ? 'is-on' : ''}`}
+                onClick={() => setCinematics(!cinematics)}
+              >
+                <span />
+              </button>
+            </div>
+            <div className="st-actions">
+              <button type="button" className="st-btn st-btn-outline-blue" onClick={() => setOpening(true)}>
+                Watch the opening
+              </button>
             </div>
           </section>
 

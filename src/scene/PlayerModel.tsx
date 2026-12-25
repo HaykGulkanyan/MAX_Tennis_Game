@@ -65,6 +65,8 @@ export type PlayerDrive = {
   relaxed?: boolean;
   /** Cutscenes: this character is speaking, so the head moves a little. */
   talking?: boolean;
+  /** Lost the match: head down. Used with `relaxed`. */
+  dejected?: boolean;
   /** Cutscenes: indoors nobody holds a racket. */
   hideRacket?: boolean;
 };
@@ -871,6 +873,10 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
         }
         s.time += delta;
         rig.chest?.rotateX(Math.sin(s.time * 1.7) * 0.014 * s.easeW);
+        if (drive.dejected) {
+          rig.chest?.rotateX(-0.16 * s.easeW);
+          rig.head?.rotateX(-0.5 * s.easeW);
+        }
         if (drive.talking) rig.head?.rotateX((Math.sin(s.time * 5.2) + Math.sin(s.time * 3.1)) * 0.025 * s.easeW);
       }
     }

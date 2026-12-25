@@ -12,17 +12,24 @@
  * a few times a minute; that goes through the zustand store, throttled below.
  */
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
 import { Court } from './Court';
+import { Confetti, MatchEffects, WinnersCup } from './MatchEffects';
+import { ENTRANCE, ease, entrancePart, entrancePose, finalePose, walkOn } from './director';
+import type { CameraPose } from './director';
+import { reducedMotion } from './fx';
+import { useCareer } from '../career/useCareer';
+import { pressurePoint } from '../game/pressure';
 import { AimMarker, Ball, BallShadow, Player } from './Actors';
 import { drivePlayer, type PlayerDrive } from './PlayerModel';
 import { Engine } from '../game/engine';
 import { legalAim } from '../game/simulation';
 import type { InputController } from '../game/input';
 import { PHYSICS } from '../game/constants';
+import { VENUE_SURFACE } from '../game/rules';
 import { useStore } from '../state/store';
 import type { PlayerSide } from '../game/types';
 
@@ -167,6 +174,14 @@ export function GameScene({ engine, input, side }: Props) {
    * The frame loop reads the value through this binding.
    */
   const cameraMode = useStore((s) => s.cameraMode);
+  /** The walk-on before the match, and the winner's shot after it. */
+  const entrance = useStore((s) => s.entrance !== null);
+  const finale = useStore((s) => s.screen === 'match-over');
+  const winner = useStore((s) => s.winner);
+  const career = useStore((s) => s.mode === 'career');
+  const title = useCareer((s) => s.lastMission?.titleWon);
+  const finaleClock = useRef(0);
+  const still = useMemo(reducedMotion, []);
   /** Where this match is played; set by the venue vote before it starts. */
   const venue = useStore((s) => s.venue);
 
@@ -179,6 +194,7 @@ export function GameScene({ engine, input, side }: Props) {
     () => new THREE.Vector3(0, 0.6, (side === 0 ? -1 : 1) * -1.0),
     [side],
   );
+  const readSnapshot = useCallback(() => engine.snapshot, [engine]);
   const pointerRef = useRef({ x: 0, y: 0, inside: false });
   /** Per-player animation inputs, reused every frame. */
   const drives = useMemo<[PlayerDrive, PlayerDrive]>(() => [newDrive(), newDrive()], []);
@@ -277,8 +293,21 @@ export function GameScene({ engine, input, side }: Props) {
       drive.celebrating =
         (match.phase === 'point-over' && match.lastPointWinner === i) ||
         (match.phase === 'match-over' && match.winner === i);
+      drive.relaxed = entrance || (finale && winner !== null && winner !== i);
+      drive.dejected = finale && winner !== null && winner !== i;
+      if (finale && winner !== null) {
+        drive.vx = 0;
+        drive.vz = 0;
+        drive.incoming = 0;
+        // Let go and start again, so the winner keeps celebrating.
+        drive.celebrating = winner === i && finaleClock.current % 2.6 < 2.2;
+      }
       drivePlayer(group, drive);
     }
+
+    // The set pieces are about the players: no ball hanging in the air.
+    if (ball.current) ball.current.visible = !entrance && !finale;
+    if (ballShadow.current) ballShadow.current.visible = !entrance && !finale;
 
     if (ball.current) {
       const p = snapshot.ball.position;
@@ -349,7 +378,7 @@ export function GameScene({ engine, input, side }: Props) {
       // match is decided.
       const live =
         snapshot.match.phase === 'rally' || snapshot.match.phase === 'serving';
-      aim.current.visible = live;
+      aim.current.visible = live && !entrance && !finale;
     }
 
     /*
@@ -397,8 +426,40 @@ export function GameScene({ engine, input, side }: Props) {
       );
     }
 
-    if (camera instanceof THREE.PerspectiveCamera && camera.fov !== rig.fov) {
-      camera.fov = rig.fov;
+    // Match point: the camera leans in toward the server between the points,
+    // and is back before anyone has to aim.
+    if (cameraMode === 'broadcast' && snapshot.match.phase === 'point-over' && !still) {
+      if (pressurePoint(snapshot.match, snapshot.config.format)?.kind === 'match') {
+        const server = snapshot.players[snapshot.match.server].position;
+        scratch.hit.set(server.x, 1.2, server.z);
+        scratch.desiredCamera.lerp(scratch.hit, 0.32);
+        scratch.desiredTarget.lerp(scratch.hit, 0.6);
+      }
+    }
+
+    // The set pieces take the camera over completely.
+    let pose: CameraPose | null = null;
+    if (entrance) {
+      walkOn.t += Math.min(delta, 0.1);
+      if (entrancePart(walkOn.t) !== 'court') {
+        pose = entrancePose(walkOn.t, side, [snapshot.players[0].position, snapshot.players[1].position]);
+      } else {
+        // Cut to the match camera, settling in from a little further out.
+        const k = ease((walkOn.t - ENTRANCE.court) / (ENTRANCE.end - ENTRANCE.court));
+        scratch.desiredCamera.multiplyScalar(1 + 0.16 * (1 - k));
+        camera.position.copy(scratch.desiredCamera);
+        cameraLook.copy(scratch.desiredTarget);
+      }
+    } else if (finale && winner !== null) {
+      finaleClock.current += still ? 0 : Math.min(delta, 0.1);
+      // Your own player, win or lose; an onlooker sees the winner.
+      const star = engine.role === 'spectator' ? winner : side;
+      pose = finalePose(finaleClock.current, snapshot.players[star].position, star);
+    }
+
+    const fov = pose?.fov ?? rig.fov;
+    if (camera instanceof THREE.PerspectiveCamera && camera.fov !== fov) {
+      camera.fov = fov;
       camera.updateProjectionMatrix();
     }
 
@@ -406,13 +467,18 @@ export function GameScene({ engine, input, side }: Props) {
     // so the view does not lag behind the player they are attached to.
     const followRate = cameraMode === 'broadcast' ? 6 : 16;
     const blend = 1 - Math.exp(-followRate * delta);
-    camera.position.lerp(scratch.desiredCamera, blend);
-    cameraLook.lerp(scratch.desiredTarget, blend);
+    if (pose) {
+      camera.position.set(...pose.eye);
+      cameraLook.set(...pose.look);
+    } else {
+      camera.position.lerp(scratch.desiredCamera, blend);
+      cameraLook.lerp(scratch.desiredTarget, blend);
+    }
     camera.lookAt(cameraLook);
 
     // Hide our own body in first person, or it fills the screen.
     const ownGroup = side === 0 ? player0.current : player1.current;
-    if (ownGroup) ownGroup.visible = !rig.hideSelf;
+    if (ownGroup) ownGroup.visible = !rig.hideSelf || pose !== null;
 
     /*
      * 5. Hand the input controller the camera's basis, flattened onto the
@@ -450,6 +516,7 @@ export function GameScene({ engine, input, side }: Props) {
       const m = snapshot.match;
       const round = (v: number) => Math.round((v ?? 1) * 20) / 20;
       syncDetail({
+        pressure: snapshot.config ? pressurePoint(m, snapshot.config.format) : null,
         sets: m.sets ?? [0, 0],
         setScores: m.setScores ?? [],
         tiebreak: !!m.tiebreak,
@@ -471,6 +538,16 @@ export function GameScene({ engine, input, side }: Props) {
       <Ball ref={ball} />
       <BallShadow ref={ballShadow} />
       <AimMarker ref={aim} />
+      <MatchEffects snapshot={readSnapshot} surface={VENUE_SURFACE[venue]} />
+      {finale && winner !== null && (winner === side || engine.role === 'spectator') && !still && (
+        <Confetti x={engine.snapshot.players[winner].position.x} z={engine.snapshot.players[winner].position.z} />
+      )}
+      {finale && career && winner === side && title && (
+        <WinnersCup
+          x={engine.snapshot.players[side].position.x + 1.05}
+          z={engine.snapshot.players[side].position.z + (side === 0 ? 0.35 : -0.35)}
+        />
+      )}
     </>
   );
 }

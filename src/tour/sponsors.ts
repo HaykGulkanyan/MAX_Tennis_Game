@@ -35,14 +35,14 @@ export const BRANDS: Record<string, { name: string; makes: string; color: string
 };
 
 export const CONTRACTS: Contract[] = [
-  { id: 'volt-1', brand: 'volt', title: 'Plug in', blurb: 'Show us you can win.', goal: { kind: 'wins', n: 4 }, weeks: 4, signing: 100, weekly: 40, bonus: 250, reputation: 0 },
-  { id: 'volt-2', brand: 'volt', title: 'Full charge', blurb: 'Three trophies, and our best frame is yours. Nobody can buy it.', goal: { kind: 'titles', n: 3 }, weeks: 12, signing: 400, weekly: 100, bonus: 1000, item: 'racket-volt-pro', reputation: 20, after: 'volt-1' },
-  { id: 'north-1', brand: 'northline', title: 'First layer', blurb: 'Lift a trophy in our colours.', goal: { kind: 'titles', n: 1 }, weeks: 6, signing: 120, weekly: 40, bonus: 300, reputation: 5 },
-  { id: 'north-2', brand: 'northline', title: 'North face of the rankings', blurb: 'Climb into the world top 50.', goal: { kind: 'rank', n: 50 }, weeks: 12, signing: 400, weekly: 120, bonus: 900, item: 'outfit-northline-tour', reputation: 20, after: 'north-1' },
-  { id: 'solaris-1', brand: 'solaris', title: 'Sunny side', blurb: 'Fast points for thirsty people.', goal: { kind: 'aces', n: 10 }, weeks: 5, signing: 80, weekly: 50, bonus: 300, reputation: 5 },
-  { id: 'solaris-2', brand: 'solaris', title: 'Heatwave', blurb: 'Win and keep winning. We bring the ice.', goal: { kind: 'wins', n: 15 }, weeks: 10, signing: 500, weekly: 150, bonus: 1200, item: 'outfit-solaris', reputation: 35, after: 'solaris-1' },
-  { id: 'kinetic-1', brand: 'kinetic', title: 'Quick feet', blurb: 'Finish points on the run.', goal: { kind: 'winners', n: 30 }, weeks: 6, signing: 150, weekly: 60, bonus: 450, item: 'outfit-kinetic', reputation: 10 },
-  { id: 'apex-1', brand: 'apex', title: 'Clean contact', blurb: 'Perfect timing is all we care about.', goal: { kind: 'perfect', n: 60 }, weeks: 8, signing: 200, weekly: 70, bonus: 600, item: 'racket-apex', reputation: 15 },
+  { id: 'volt-1', brand: 'volt', title: 'Plug in', blurb: 'Show us you can win.', goal: { kind: 'wins', n: 4 }, weeks: 4, signing: 100, weekly: 20, bonus: 250, reputation: 0 },
+  { id: 'volt-2', brand: 'volt', title: 'Full charge', blurb: 'Three trophies, and our best frame is yours. Nobody can buy it.', goal: { kind: 'titles', n: 3 }, weeks: 12, signing: 400, weekly: 50, bonus: 1000, item: 'racket-volt-pro', reputation: 20, after: 'volt-1' },
+  { id: 'north-1', brand: 'northline', title: 'First layer', blurb: 'Lift a trophy in our colours.', goal: { kind: 'titles', n: 1 }, weeks: 6, signing: 120, weekly: 20, bonus: 300, reputation: 5 },
+  { id: 'north-2', brand: 'northline', title: 'North face of the rankings', blurb: 'Climb into the world top 50.', goal: { kind: 'rank', n: 50 }, weeks: 12, signing: 400, weekly: 60, bonus: 900, item: 'outfit-northline-tour', reputation: 20, after: 'north-1' },
+  { id: 'solaris-1', brand: 'solaris', title: 'Sunny side', blurb: 'Fast points for thirsty people.', goal: { kind: 'aces', n: 10 }, weeks: 5, signing: 80, weekly: 25, bonus: 300, reputation: 5 },
+  { id: 'solaris-2', brand: 'solaris', title: 'Heatwave', blurb: 'Win and keep winning. We bring the ice.', goal: { kind: 'wins', n: 15 }, weeks: 10, signing: 500, weekly: 75, bonus: 1200, item: 'outfit-solaris', reputation: 35, after: 'solaris-1' },
+  { id: 'kinetic-1', brand: 'kinetic', title: 'Quick feet', blurb: 'Finish points on the run.', goal: { kind: 'winners', n: 30 }, weeks: 6, signing: 150, weekly: 30, bonus: 450, item: 'outfit-kinetic', reputation: 10 },
+  { id: 'apex-1', brand: 'apex', title: 'Clean contact', blurb: 'Perfect timing is all we care about.', goal: { kind: 'perfect', n: 60 }, weeks: 8, signing: 200, weekly: 35, bonus: 600, item: 'racket-apex', reputation: 15 },
 ];
 
 export const contractById = (id: string) => CONTRACTS.find((c) => c.id === id);

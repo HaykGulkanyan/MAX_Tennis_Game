@@ -100,11 +100,9 @@ export function HomePage(props: { actions: SiteActions; onPickPlayer: (id: strin
           <div className="st-hero-copy">
             <p className="st-tag">{kicker}</p>
             <PageTitle id="home-title" className="st-hero-title">
-              Aim it.
+              MAX Tennis
               <br />
-              Charge it.
-              <br />
-              <span className="st-lime">Win the point.</span>
+              <span className="st-lime">The road to legend</span>
             </PageTitle>
             <p className="st-lead">
               Build a player, climb from the amateur circuit to the top of the tour, and unlock 24 rivals on the way.

@@ -11,11 +11,12 @@
     "preview": "vite preview",
     "check:guest": "esbuild ./test/guest.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/guestcheck.mjs && node ./node_modules/.cache/guestcheck.mjs",
     "check:match": "esbuild ./test/match.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/matchcheck.mjs && node ./node_modules/.cache/matchcheck.mjs",
-    "check": "npm run check:sim && npm run check:guest && npm run check:career && npm run check:story && npm run check:voices && npm run check:world && npm run check:tour && npm run check:match",
+    "check": "npm run check:sim && npm run check:guest && npm run check:career && npm run check:story && npm run check:voices && npm run check:world && npm run check:tour && npm run check:polish && npm run check:match",
     "check:story": "esbuild ./test/story.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/storycheck.mjs && node ./node_modules/.cache/storycheck.mjs",
     "check:voices": "esbuild ./test/voices.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/voicescheck.mjs && node ./node_modules/.cache/voicescheck.mjs",
     "check:world": "esbuild ./test/world.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/worldcheck.mjs && node ./node_modules/.cache/worldcheck.mjs",
     "check:tour": "esbuild ./test/tour.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/tourcheck.mjs && node ./node_modules/.cache/tourcheck.mjs",
+    "check:polish": "esbuild ./test/polish.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/polishcheck.mjs && node ./node_modules/.cache/polishcheck.mjs",
     "voices": "node art/voices/build_voices.mjs",
     "check:career": "esbuild ./test/career.check.ts --bundle --platform=node --format=esm --outfile=./node_modules/.cache/careercheck.mjs && node ./node_modules/.cache/careercheck.mjs"
   },

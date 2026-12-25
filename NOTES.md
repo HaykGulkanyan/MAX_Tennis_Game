@@ -342,6 +342,27 @@ by the week, so reloading changes nothing.
 - `useCareer`'s `settle` runs after every change: ranking credits, sponsor
   bonuses, then messages.
 
+## Phase 6: polish
+
+- `audio/music.ts` is the whole soundtrack, composed in code. `compose(mood,
+  bar)` is the score (pure, tested); `playBar` plays it on any audio context,
+  so levels can be measured with an `OfflineAudioContext` instead of listening.
+  Points are played without music on purpose.
+- Three volumes (`store.sound`): music and game sounds are gain nodes in
+  `sfx.ts`; voices are set per recording in `voices.ts`.
+- `scene/director.ts` has the camera paths for the walk-on and the winner's
+  shot, as functions of time. `GameScene` copies them into the camera.
+- The walk-on (`ui/cinema/Entrance.tsx`) pauses the engine, so it is only used
+  against the computer. Online matches start at once.
+- The camera moves in for match point only between points: aiming casts the
+  cursor through the camera, so moving it during a point would move the aim.
+- `scene/MatchEffects.tsx` draws from fixed pools; events arrive through the
+  queue in `scene/fx.ts`, never through React state.
+- The opening waits for a key because browsers block sound before one. It shows
+  once per visit, and never on invite links, touch screens or with reduced
+  motion. Browser tests turn it off with `maxtennis.cinematics` = `off` in
+  localStorage.
+
 ## Venue maps
 
 The three venues are maps built **entirely by a script** in Blender, like the

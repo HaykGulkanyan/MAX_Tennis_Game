@@ -13,6 +13,8 @@
  * re-renders.
  */
 
+import type { EntranceInfo } from '../ui/cinema/Entrance';
+import type { Pressure } from '../game/pressure';
 import { create } from 'zustand';
 import type {
   CameraMode,
@@ -38,6 +40,8 @@ import type { FormatId, ShotType, Surface } from '../game/rules';
  * Mirrored from the snapshot a few times a second, like `syncMatch`.
  */
 export type MatchDetail = {
+  /** What the next point can decide, for the badge and the camera. */
+  pressure: Pressure | null;
   sets: [number, number];
   setScores: [number, number][];
   tiebreak: boolean;
@@ -50,6 +54,7 @@ export type MatchDetail = {
 };
 
 export const EMPTY_DETAIL: MatchDetail = {
+  pressure: null,
   sets: [0, 0],
   setScores: [],
   tiebreak: false,
@@ -94,7 +99,22 @@ export type CutsceneSettings = {
 };
 export const DEFAULT_CUTSCENE: CutsceneSettings = { voices: true, textSpeed: 'normal', auto: false };
 
+/** Volumes, 0..1. */
+export type SoundSettings = { music: number; effects: number; voices: number };
+export const DEFAULT_SOUND: SoundSettings = { music: 0.6, effects: 1, voices: 1 };
+
 export type StoreState = {
+  sound: SoundSettings;
+  setSound: (sound: Partial<SoundSettings>) => void;
+  /** The opening film and the walk-on before matches. */
+  cinematics: boolean;
+  setCinematics: (on: boolean) => void;
+  /** The opening film is showing. */
+  opening: boolean;
+  setOpening: (on: boolean) => void;
+  /** The walk-on under way before a match, or null. */
+  entrance: EntranceInfo | null;
+  setEntrance: (info: EntranceInfo | null) => void;
   screen: UiScreen;
   /** Which page of the main menu is showing. */
   menuPage: MenuPage;
@@ -294,7 +314,46 @@ function loadCutscene(): CutsceneSettings {
   }
 }
 
+const SOUND_KEY = 'maxtennis.sound';
+function loadSound(): SoundSettings {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(SOUND_KEY) ?? '{}') as Partial<Record<string, unknown>>;
+    const read = (key: keyof SoundSettings) => {
+      const v = raw[key];
+      return typeof v === 'number' && v >= 0 && v <= 1 ? v : DEFAULT_SOUND[key];
+    };
+    return { music: read('music'), effects: read('effects'), voices: read('voices') };
+  } catch {
+    return { ...DEFAULT_SOUND };
+  }
+}
+
+const CINEMATICS_KEY = 'maxtennis.cinematics';
+function loadCinematics(): boolean {
+  try {
+    return window.localStorage.getItem(CINEMATICS_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+const OPENING_KEY = 'maxtennis.openingSeen';
+/** Once per visit, and never in the way of an invite link. */
+function openingDue(): boolean {
+  try {
+    if (!loadCinematics() || window.sessionStorage.getItem(OPENING_KEY)) return false;
+    if (new URLSearchParams(window.location.search).has('r')) return false;
+    return !window.matchMedia('(pointer: coarse), (prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
 const initial = {
+  sound: typeof window === 'undefined' ? { ...DEFAULT_SOUND } : loadSound(),
+  cinematics: typeof window === 'undefined' ? true : loadCinematics(),
+  opening: typeof window === 'undefined' ? false : openingDue(),
+  entrance: null as EntranceInfo | null,
   screen: 'menu' as UiScreen,
   menuPage: 'home' as MenuPage,
   mode: 'menu' as GameMode,
@@ -333,6 +392,33 @@ const initial = {
 export const useStore = create<StoreState>((set) => ({
   ...initial,
 
+  setSound: (change) =>
+    set((s) => {
+      const sound = { ...s.sound, ...change };
+      try {
+        window.localStorage.setItem(SOUND_KEY, JSON.stringify(sound));
+      } catch {
+        // Not remembered, but still applies for this visit.
+      }
+      return { sound };
+    }),
+  setCinematics: (cinematics) => {
+    try {
+      window.localStorage.setItem(CINEMATICS_KEY, cinematics ? 'on' : 'off');
+    } catch {
+      // Not remembered, but still applies for this visit.
+    }
+    set({ cinematics });
+  },
+  setOpening: (opening) => {
+    try {
+      window.sessionStorage.setItem(OPENING_KEY, '1');
+    } catch {
+      // It may show again on the next load.
+    }
+    set({ opening });
+  },
+  setEntrance: (entrance) => set({ entrance }),
   setScreen: (screen) => set({ screen }),
   setMenuPage: (menuPage) => set({ menuPage }),
   setMode: (mode) => set({ mode }),
@@ -443,6 +529,9 @@ export const useStore = create<StoreState>((set) => ({
       profile: defaultProfile(),
       difficulty: s.difficulty,
       umpireVoice: s.umpireVoice,
+      sound: s.sound,
+      cinematics: s.cinematics,
+      opening: s.opening,
       format: s.format,
       quickAs: s.quickAs,
       quickVs: s.quickVs,

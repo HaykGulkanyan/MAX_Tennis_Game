@@ -30,6 +30,8 @@ import {
   playNet,
   playScore,
   playUiClick,
+  playHeartbeat,
+  setVolumes,
   playWin,
   playLose,
   playCrowdCheer,
@@ -47,12 +49,20 @@ import {
   setUmpireVoice,
 } from './audio/umpire';
 import type { CallReason } from './audio/umpire';
-import { defaultConfig, FORMATS, VENUE_SURFACE } from './game/rules';
+import { setMusic } from './audio/music';
+import { setVoiceVolume } from './audio/voices';
+import { emitFx, reducedMotion } from './scene/fx';
+import { walkOn } from './scene/director';
+import { Opening } from './ui/cinema/Opening';
+import { Entrance } from './ui/cinema/Entrance';
+import type { EntranceInfo } from './ui/cinema/Entrance';
+import './ui/cinema/cinema.css';
+import { defaultConfig, FORMATS, SURFACE_INFO, VENUE_SURFACE } from './game/rules';
 import type { MatchConfig } from './game/rules';
 import { PERFECT_QUALITY } from './game/simulation';
 import { cheer, resetCrowd } from './scene/crowdMood';
 import { COMPUTER_AVATAR, WALL_AVATAR, sanitizeProfile } from './game/avatar';
-import { isVenue, settleVote } from './game/venues';
+import { isVenue, settleVote, VENUE_INFO } from './game/venues';
 import type { Venue } from './game/venues';
 import { VoteScreen } from './ui/VoteScreen';
 import { LandingScreen } from './ui/LandingScreen';
@@ -80,12 +90,14 @@ import './ui/world/world.css';
 import './ui/tour/tour.css';
 import { mission as storyMission } from './story/missions';
 import { activeRound } from './story/story';
-import { activeEvent } from './tour/tour';
+import { activeEvent, rankings, roundLabel, worldRank } from './tour/tour';
+import { NATIONALITIES } from './career/catalog';
 import type { Effects } from './story/types';
 import { useCareer } from './career/useCareer';
 import { displayName as careerName, effectiveAttributes } from './career/career';
-import type { MatchResult } from './career/career';
+import type { Career, MatchResult } from './career/career';
 import { aiDifficulty, fullName, rosterPlayer } from './career/roster';
+import type { RosterPlayer } from './career/roster';
 import type { Attributes } from './game/rules';
 import { DEFAULT_ATTRIBUTES } from './game/rules';
 import type {
@@ -153,6 +165,30 @@ function careerMatchConfig(attributes: [Attributes, Attributes], length: 'short'
  */
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   (window as unknown as Record<string, unknown>).__maxtennis = { store: useStore, career: useCareer };
+}
+
+/** The walk-on's words for a career match: the event, and a card for each player. */
+function careerEntrance(career: Career, opponent: RosterPlayer, kind: string, venue: Venue): EntranceInfo {
+  const story = kind === 'story' ? activeRound(career) : null;
+  const tour = kind === 'tour' ? activeEvent(career) : null;
+  const rank = rankings(career).find((r) => r.id === opponent.id)?.rank;
+  const mine = worldRank(career);
+  const country = (code: string) => NATIONALITIES.find((n) => n.code === code)?.name ?? '';
+  return {
+    event: tour?.event.name ?? story?.mission.title ?? (kind === 'showdown' ? 'Sunday Showdown' : 'Career match'),
+    round: tour ? roundLabel(tour.event, tour.round) : story?.round.label || `${SURFACE_INFO[VENUE_SURFACE[venue]].label} court`,
+    venue: VENUE_INFO[venue].name,
+    you: {
+      name: careerName(career),
+      color: career.color,
+      lines: [country(career.identity.nationality), [mine ? `World number ${mine}` : '', `${career.record.wins} wins, ${career.record.losses} losses`].filter(Boolean).join(' · ')].filter(Boolean),
+    },
+    rival: {
+      name: fullName(opponent),
+      color: opponent.color,
+      lines: [country(opponent.nationality), [rank ? `World number ${rank}` : '', opponent.strengths[0] ? `Watch out for: ${opponent.strengths[0].toLowerCase()}` : ''].filter(Boolean).join(' · ')].filter(Boolean),
+    },
+  };
 }
 
 export default function App() {
@@ -285,6 +321,62 @@ export default function App() {
   const umpireVoice = useStore((s) => s.umpireVoice);
   useEffect(() => setUmpireVoice(umpireVoice), [umpireVoice]);
 
+  const sound = useStore((s) => s.sound);
+  useEffect(() => {
+    setVolumes(sound.effects, sound.music);
+    setVoiceVolume(sound.voices);
+  }, [sound]);
+
+  // Browsers allow sound after the first click or key, wherever it lands.
+  useEffect(() => {
+    const wake = () => initAudio();
+    window.addEventListener('pointerdown', wake);
+    window.addEventListener('keydown', wake);
+    return () => {
+      window.removeEventListener('pointerdown', wake);
+      window.removeEventListener('keydown', wake);
+    };
+  }, []);
+
+  const opening = useStore((s) => s.opening);
+  const entrance = useStore((s) => s.entrance);
+
+  // The soundtrack follows the screen. Points are played without music: the
+  // ball, the crowd and the umpire carry a match.
+  useEffect(() => {
+    if (screen === 'playing') setMusic(entrance ? 'entrance' : null);
+    else if (screen === 'match-over') setMusic(storeWinner === side ? 'victory' : 'defeat');
+    else if (screen === 'scene') setMusic('scene');
+    else if (screen === 'career' || screen === 'story' || screen === 'rewards') setMusic('career');
+    else setMusic('title');
+  }, [screen, entrance, storeWinner, side]);
+
+  // A heartbeat when the next point can take a set or the match.
+  const pressure = useStore((s) => (s.screen === 'playing' ? s.detail.pressure : null));
+  const stakes = pressure && pressure.kind !== 'break' ? `${pressure.kind}${pressure.side}` : null;
+  useEffect(() => {
+    if (stakes) playHeartbeat();
+  }, [stakes]);
+
+  /** Hold a match for its walk-on. Only against the computer: online starts at once. */
+  const openEntrance = useCallback((info: EntranceInfo) => {
+    if (!useStore.getState().cinematics || reducedMotion()) return;
+    walkOn.t = 0;
+    engineRef.current?.setPaused(true);
+    useStore.getState().setEntrance(info);
+    cheer(1);
+    playCrowdCheer(0.8);
+  }, []);
+  const closeEntrance = useCallback(() => {
+    if (!useStore.getState().entrance) return;
+    useStore.getState().setEntrance(null);
+    const engine = engineRef.current;
+    // A moment's grace, so the click that skips is not also the first serve.
+    window.setTimeout(() => engine?.setPaused(false), 200);
+  }, []);
+  const endOpening = useCallback(() => useStore.getState().setOpening(false), []);
+  const readWalkOn = useCallback(() => walkOn.t, []);
+
   // The crowd murmurs through a match and its end screen, and falls quiet in
   // the menus.
   useEffect(() => {
@@ -344,6 +436,10 @@ export default function App() {
         switch (event.type) {
           case 'hit':
             playHit(event.power);
+            if (engineRef.current) {
+              const at = engineRef.current.snapshot.ball.position;
+              emitFx({ kind: 'hit', x: at.x, y: at.y, z: at.z, power: event.power, perfect: event.shot !== 'serve' && (event.quality ?? 0) >= PERFECT_QUALITY });
+            }
             // Our own hit spends the charge, so holding right click all match
             // cannot power every shot. On a guest this arrives one network
             // delay after the hit, well before the next ball comes back.
@@ -374,7 +470,8 @@ export default function App() {
             break;
           }
           case 'bounce':
-            playBounce();
+            playBounce(VENUE_SURFACE[useStore.getState().venue]);
+            emitFx({ kind: 'bounce', x: event.position.x, z: event.position.z });
             break;
           case 'net':
             playNet();
@@ -487,6 +584,7 @@ export default function App() {
         config,
       });
       engineRef.current = engine;
+      if (import.meta.env.DEV) Object.assign((window as unknown as Record<string, object>).__maxtennis, { engine });
       setSceneKey((k) => k + 1);
       return engine;
     },
@@ -515,7 +613,16 @@ export default function App() {
     buildEngine('authority', 0, (snapshot, s) => ai(snapshot, s), undefined, undefined, quickMatchConfig(attributes));
     setMode('ai');
     setScreen('playing');
-  }, [buildEngine, difficulty, profile, setMode, setProfiles, setScreen, setSide]);
+    const venue = useStore.getState().venue;
+    const surface = `${SURFACE_INFO[VENUE_SURFACE[venue]].label} court`;
+    openEntrance({
+      event: 'Quick match',
+      round: surface,
+      venue: VENUE_INFO[venue].name,
+      you: { name: as ? fullName(as) : profile.name || 'You', color: as?.color ?? profile.color, lines: [as ? `Playing as ${as.firstName}` : 'Your player'] },
+      rival: { name: vs ? fullName(vs) : 'Computer', color: vs?.color ?? '#e8503a', lines: [`${difficulty[0].toUpperCase()}${difficulty.slice(1)} difficulty`] },
+    });
+  }, [buildEngine, difficulty, openEntrance, profile, setMode, setProfiles, setScreen, setSide]);
 
   const startPractice = useCallback(() => {
     initAudio();
@@ -573,7 +680,8 @@ export default function App() {
     buildEngine('authority', 0, (snapshot, s) => ai(snapshot, s), undefined, undefined, config);
     setMode('career');
     setScreen('playing');
-  }, [buildEngine, setMode, setProfiles, setScreen, setSide]);
+    openEntrance(careerEntrance(career, opponent, matchKind, useStore.getState().venue));
+  }, [buildEngine, openEntrance, setMode, setProfiles, setScreen, setSide]);
 
   // --- Venue vote --------------------------------------------------------
 
@@ -1161,8 +1269,10 @@ export default function App() {
         </Canvas>
       )}
 
-      {screen === 'playing' && <Hud getCharge={readCharge} />}
-      {screen === 'menu' && (
+      {screen === 'playing' && !entrance && <Hud getCharge={readCharge} />}
+      {screen === 'playing' && entrance && <Entrance info={entrance} clock={readWalkOn} onDone={closeEntrance} />}
+      {screen === 'menu' && opening && <Opening onDone={endOpening} />}
+      {screen === 'menu' && !opening && (
         <LandingScreen
           onPlayAi={() => openSoloVote('ai')}
           onCustomize={openCustomize}
@@ -1260,6 +1370,8 @@ export default function App() {
         <Cutscene key={cutscene.n} sceneId={cutscene.id} replay={cutscene.replay} onDone={sceneFinished} />
       )}
       <PortraitStudio />
+      {/* Each new screen opens out of a short fade; the match runs straight into its end screen. */}
+      <div key={screen === 'match-over' ? 'playing' : screen} className="screen-fade" aria-hidden="true" />
     </div>
   );
 }

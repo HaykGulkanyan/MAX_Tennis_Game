@@ -414,6 +414,15 @@ export function Hud(props: {
         </div>
       </div>
 
+      {detail.pressure && mode !== 'practice' ? (
+        <div
+          key={`${detail.pressure.kind}${detail.pressure.side}`}
+          className={`pressure ${detail.pressure.kind === 'match' ? 'is-match' : ''} ${detail.pressure.side === side ? '' : 'is-theirs'}`}
+        >
+          {{ match: 'Match point', set: 'Set point', break: 'Break point' }[detail.pressure.kind]}
+        </div>
+      ) : null}
+
       {serving ? (
         <p className="serve-hint">
           {server === side
@@ -522,7 +531,22 @@ export function MatchOverScreen(props: {
         ? 'You win!'
         : `${displayName(profiles[winner], winner)} wins`;
 
+  // The buttons appear after the winner's shot, so focus follows them then.
+  const next = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const t = window.setTimeout(() => next.current?.focus(), 3200);
+    return () => window.clearTimeout(t);
+  }, []);
+
   return (
+    <>
+    {winner !== null && (
+      <div className="mo-banner" aria-hidden="true">
+        <p className="mo-banner-main">{displayName(profiles[winner], winner)}</p>
+        <p className="mo-banner-sub">Game, set and match · {sets.map((s) => `${s[winner]}-${s[winner === 0 ? 1 : 0]}`).join('  ')}</p>
+      </div>
+    )}
+    <div className="mo-wait">
     <ScreenShell>
       <header className="brand brand-compact">
         <h1 className="brand-title">{heading}</h1>
@@ -557,7 +581,7 @@ export function MatchOverScreen(props: {
 
       <div className="row">
         {props.career ? (
-          <button type="button" className="btn btn-primary" onClick={props.onRematch} autoFocus>
+          <button type="button" className="btn btn-primary" onClick={props.onRematch} ref={next}>
             See rewards
           </button>
         ) : (
@@ -565,13 +589,15 @@ export function MatchOverScreen(props: {
             <button type="button" className="btn btn-ghost" onClick={props.onExit}>
               Exit to menu
             </button>
-            <button type="button" className="btn btn-primary" onClick={props.onRematch}>
+            <button type="button" className="btn btn-primary" onClick={props.onRematch} ref={next}>
               Rematch
             </button>
           </>
         )}
       </div>
     </ScreenShell>
+    </div>
+    </>
   );
 }
 

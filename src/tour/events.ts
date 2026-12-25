@@ -26,15 +26,15 @@ export type LevelInfo = {
 };
 
 export const LEVELS: Record<EventLevel, LevelInfo> = {
-  challenger: { label: 'Challenger', points: 40, money: 300, xp: 90, draw: 4, entryRank: null, field: [36, 50] },
-  tour: { label: 'Tour', points: 240, money: 900, xp: 200, draw: 8, entryRank: 400, field: [44, 67] },
-  masters: { label: 'Masters', points: 800, money: 2200, xp: 350, draw: 8, entryRank: 120, field: [55, 78] },
-  major: { label: 'Major', points: 2000, money: 6000, xp: 600, draw: 8, entryRank: 50, field: [62, 80] },
+  challenger: { label: 'Challenger', points: 40, money: 200, xp: 90, draw: 4, entryRank: null, field: [36, 50] },
+  tour: { label: 'Tour', points: 240, money: 500, xp: 200, draw: 8, entryRank: 400, field: [44, 67] },
+  masters: { label: 'Masters', points: 800, money: 1000, xp: 350, draw: 8, entryRank: 120, field: [55, 78] },
+  major: { label: 'Major', points: 2000, money: 2500, xp: 600, draw: 8, entryRank: 50, field: [62, 80] },
 };
 
 /** Share of the champion's points, and of the money and XP, by how many wins short of the title you were. */
 export const POINT_SHARE = [1, 0.55, 0.25, 0.02];
-export const MONEY_SHARE = [1, 0.5, 0.25, 0.08];
+export const MONEY_SHARE = [1, 0.5, 0.2, 0.03];
 
 const CHALLENGERS: TourEvent[] = [
   { id: 'solano-challenger', name: 'Solano Challenger', city: 'beach', level: 'challenger' },

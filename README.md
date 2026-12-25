@@ -232,6 +232,7 @@ npm run check:sim    # the rules engine
 npm run check:story  # story script and rules: plays the whole story many ways
 npm run check:world  # days, energy, training, travel, phone and rankings
 npm run check:tour   # tournaments, rankings and sponsors, with two-year careers
+npm run check:polish # pressure points, cinematic cameras, the soundtrack's score
 npm run check:career # career rules: XP, levels, unlocks, shop, save and recovery
 npm run check:match  # whole AI-vs-AI matches on every surface and format
 ```

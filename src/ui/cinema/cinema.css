@@ -1,0 +1,66 @@
+/* Cinematics: the opening film, the walk-on, pressure points and screen fades. */
+
+.ci-screen { position: fixed; inset: 0; z-index: 60; background: #05080f; cursor: pointer; overflow: hidden; }
+.ci-screen canvas { display: block; }
+.ci-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5, 8, 15, 0.45), transparent 30%, transparent 55%, rgba(5, 8, 15, 0.75)); pointer-events: none; }
+.ci-bars::before, .ci-bars::after { content: ''; position: absolute; left: 0; right: 0; height: 9vh; background: #05080f; pointer-events: none; animation: ci-bar 0.6s ease-out both; }
+.ci-bars::before { top: 0; }
+.ci-bars::after { bottom: 0; }
+
+.ci-gate { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 28px; background: rgba(5, 8, 15, 0.82); }
+.ci-logo { margin: 0; font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; font-style: italic; font-weight: 800; font-size: clamp(48px, 9vw, 110px); line-height: 0.9; color: #fff; text-transform: uppercase; letter-spacing: 0.01em; }
+.ci-logo span { color: #d4f522; }
+.ci-logo-big { font-size: clamp(64px, 15vw, 210px); text-shadow: 0 10px 60px rgba(0, 0, 0, 0.6); }
+.ci-press { border: 0; background: none; color: #dbe4f3; font: 600 15px 'Inter', system-ui, sans-serif; letter-spacing: 0.28em; text-transform: uppercase; padding: 12px 18px; cursor: pointer; animation: ci-pulse 1.8s ease-in-out infinite; }
+.ci-press:focus-visible, .ci-skip:focus-visible { outline: 3px solid #d4f522; outline-offset: 3px; }
+
+.ci-line { position: absolute; left: 8vw; right: 8vw; bottom: 15vh; margin: 0; text-align: center; color: #fff; font: 500 clamp(18px, 2.4vw, 30px) 'Inter', system-ui, sans-serif; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.9); animation: ci-rise 0.9s ease-out both; }
+.ci-title { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; }
+.ci-title .ci-logo { animation: ci-slam 0.5s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+.ci-tagline { margin: 0; color: #fff; font: 600 clamp(15px, 2.2vw, 28px) 'Inter', system-ui, sans-serif; letter-spacing: 0.42em; text-indent: 0.42em; text-transform: uppercase; text-shadow: 0 2px 16px rgba(0, 0, 0, 0.8); animation: ci-rise 0.8s 0.5s ease-out both; }
+.ci-skip { position: absolute; right: 24px; bottom: calc(4.5vh - 17px); height: 34px; padding: 0 14px; border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(5, 8, 15, 0.6); color: #fff; font: 600 13px 'Inter', system-ui, sans-serif; cursor: pointer; }
+
+.ci-entrance { position: fixed; inset: 0; z-index: 30; cursor: pointer; overflow: hidden; }
+.ci-event { position: absolute; left: 6vw; bottom: 16vh; color: #fff; text-shadow: 0 3px 22px rgba(0, 0, 0, 0.75); animation: ci-in-left 0.6s ease-out both; }
+.ci-event p { margin: 0; }
+.ci-event-round { color: #d4f522; font: 700 14px 'Inter', system-ui, sans-serif; letter-spacing: 0.24em; text-transform: uppercase; }
+.ci-event-name { font: italic 800 clamp(40px, 8vw, 96px)/0.95 'Barlow Condensed', 'Arial Narrow', sans-serif; text-transform: uppercase; }
+.ci-event-venue { font: 500 17px 'Inter', system-ui, sans-serif; }
+.ci-card { position: absolute; left: 6vw; bottom: 17vh; max-width: min(440px, 80vw); padding: 18px 26px 18px 22px; border-left: 6px solid var(--who); background: linear-gradient(90deg, rgba(5, 8, 15, 0.92), rgba(5, 8, 15, 0.6)); color: #fff; animation: ci-in-left 0.45s ease-out both; }
+.ci-card.is-right { left: auto; right: 6vw; border-left: 0; border-right: 6px solid var(--who); text-align: right; background: linear-gradient(270deg, rgba(5, 8, 15, 0.92), rgba(5, 8, 15, 0.6)); animation-name: ci-in-right; }
+.ci-card-name { margin: 0 0 6px; font: italic 800 clamp(34px, 5vw, 60px)/0.95 'Barlow Condensed', 'Arial Narrow', sans-serif; text-transform: uppercase; }
+.ci-card-line { margin: 2px 0 0; color: #c9d5ea; font: 500 15px 'Inter', system-ui, sans-serif; }
+
+.pressure { position: absolute; top: 122px; left: 50%; transform: translateX(-50%); padding: 5px 16px; background: #d4f522; color: #10190a; font: italic 800 20px 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing: 0.06em; text-transform: uppercase; animation: ci-pop 0.35s ease-out both; }
+.pressure.is-theirs { background: #e8503a; color: #fff; }
+.pressure.is-match { font-size: 26px; padding: 6px 22px; }
+
+/* The final shot gets the screen to itself for a moment before the numbers. */
+.mo-wait { animation: ci-reveal 0.5s 2.6s ease-out both; }
+.mo-banner { position: fixed; left: 0; right: 0; bottom: 14vh; z-index: 12; text-align: center; color: #fff; pointer-events: none; animation: ci-banner 3s ease-out both; }
+.mo-banner p { margin: 0; text-shadow: 0 4px 30px rgba(0, 0, 0, 0.8); }
+.mo-banner-main { font: italic 800 clamp(48px, 10vw, 120px)/0.95 'Barlow Condensed', 'Arial Narrow', sans-serif; text-transform: uppercase; }
+.mo-banner-sub { font: 600 18px 'Inter', system-ui, sans-serif; letter-spacing: 0.12em; }
+
+.screen-fade { position: fixed; inset: 0; z-index: 50; background: #05080f; pointer-events: none; animation: ci-fade 0.4s ease-out both; }
+
+@keyframes ci-bar { from { height: 0; } }
+@keyframes ci-pulse { 50% { opacity: 0.35; } }
+@keyframes ci-rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes ci-slam { from { opacity: 0; transform: scale(1.5); } }
+@keyframes ci-in-left { from { opacity: 0; transform: translateX(-40px); } }
+@keyframes ci-in-right { from { opacity: 0; transform: translateX(40px); } }
+@keyframes ci-pop { from { opacity: 0; transform: translateX(-50%) scale(0.7); } }
+@keyframes ci-reveal { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
+@keyframes ci-banner { 0% { opacity: 0; transform: translateY(30px); } 12%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+@keyframes ci-fade { from { opacity: 1; } to { opacity: 0; visibility: hidden; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ci-bars::before, .ci-bars::after, .ci-press, .ci-line, .ci-title .ci-logo, .ci-tagline, .ci-event, .ci-card, .pressure, .screen-fade { animation-duration: 0.01s; animation-delay: 0s; animation-iteration-count: 1; }
+  .mo-wait { animation-delay: 0s; animation-duration: 0.01s; }
+  .mo-banner { display: none; }
+}
+
+.set-range { display: grid; grid-template-columns: 110px 1fr 34px; gap: 14px; align-items: center; padding: 8px 0; }
+.set-range input { width: 100%; accent-color: #2f7fe8; }
+.set-range output { text-align: right; font-variant-numeric: tabular-nums; }

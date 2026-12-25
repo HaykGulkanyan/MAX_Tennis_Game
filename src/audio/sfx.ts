@@ -29,6 +29,11 @@ import type { ScheduledSource } from './crowdSynth';
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let muted = false;
+/** The soundtrack's own output, so its volume is separate from the game's sounds. */
+let musicBus: GainNode | null = null;
+/** Player settings, 0..1. */
+let effectsVolume = 1;
+let musicVolume = 0.6;
 
 /** Headroom under 1.0, so overlapping voices in a rally do not clip. */
 const MASTER_GAIN = 0.35;
@@ -64,8 +69,11 @@ export function initAudio(): void {
 
       ctx = new Ctor();
       master = ctx.createGain();
-      master.gain.value = muted ? 0 : MASTER_GAIN;
+      master.gain.value = muted ? 0 : MASTER_GAIN * effectsVolume;
       master.connect(ctx.destination);
+      musicBus = ctx.createGain();
+      musicBus.gain.value = muted ? 0 : musicVolume;
+      musicBus.connect(ctx.destination);
       noiseBuffer = createNoiseBuffer(ctx);
     }
 
@@ -78,7 +86,20 @@ export function initAudio(): void {
     // No WebAudio, or the context could not be created. The game plays silent.
     ctx = null;
     master = null;
+    musicBus = null;
   }
+}
+
+/** Set how loud the game's sounds and the music are, 0..1 each. */
+export function setVolumes(effects: number, music: number): void {
+  effectsVolume = clamp01(effects);
+  musicVolume = clamp01(music);
+  setMuted(muted);
+}
+
+/** Where the soundtrack plays; null until sound is allowed and running. */
+export function musicOutput(): { ctx: AudioContext; bus: GainNode; noise: AudioBuffer } | null {
+  return ctx && musicBus && noiseBuffer && ctx.state === 'running' ? { ctx, bus: musicBus, noise: noiseBuffer } : null;
 }
 
 export function setMuted(next: boolean): void {
@@ -87,7 +108,8 @@ export function setMuted(next: boolean): void {
     if (master && ctx) {
       // Ramp rather than jump: an instant gain change on a sounding voice is an
       // audible click. 20ms is below perception as a fade but kills the click.
-      master.gain.setTargetAtTime(muted ? 0 : MASTER_GAIN, ctx.currentTime, 0.02);
+      master.gain.setTargetAtTime(muted ? 0 : MASTER_GAIN * effectsVolume, ctx.currentTime, 0.02);
+      musicBus?.gain.setTargetAtTime(muted ? 0 : musicVolume, ctx.currentTime, 0.02);
     }
   } catch {
     // Muting is a preference, not a correctness concern; the flag still holds.
@@ -149,7 +171,7 @@ export function playHit(power: number): void {
  * Ball bouncing on the court. Shorter and duller than a racket hit, so the two
  * stay distinct when a bounce and a strike land close together.
  */
-export function playBounce(): void {
+export function playBounce(surface: 'hard' | 'clay' | 'grass' = 'hard'): void {
   play((c, out, t) => {
     const dur = 0.06;
 
@@ -170,7 +192,8 @@ export function playBounce(): void {
     // Low-passed so the surface reads as court, not strings.
     const lp = c.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 900;
+    // Hard courts click, clay crunches lower, grass is the softest.
+    lp.frequency.value = { hard: 900, clay: 620, grass: 430 }[surface];
 
     const noiseGain = c.createGain();
     envelope(noiseGain.gain, t, 0.28, dur * 0.6);
@@ -218,6 +241,25 @@ export function playScore(): void {
     { hz: 660, at: 0, dur: 0.09 },
     { hz: 880, at: 0.08, dur: 0.12 },
   ]);
+}
+
+/** A heartbeat under a set or match point: two low thumps. */
+export function playHeartbeat(): void {
+  play((c, out, t) => {
+    const sources = [0, 0.24, 0.95, 1.19].map((at, i) => {
+      const o = c.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(82, t);
+      o.frequency.setValueAtTime(82, t + at);
+      o.frequency.exponentialRampToValueAtTime(46, t + at + 0.14);
+      const gain = c.createGain();
+      gain.gain.setValueAtTime(0, t);
+      envelope(gain.gain, t + at, i % 2 ? 0.45 : 0.65, 0.2);
+      o.connect(gain).connect(out);
+      return o;
+    });
+    return { sources, stopAt: t + 1.45 };
+  });
 }
 
 /** Match won: a major arpeggio (root, third, fifth, octave). */

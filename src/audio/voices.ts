@@ -13,6 +13,12 @@ const urlOf = (clip: Clip) => `${import.meta.env.BASE_URL}voices/${clipId(clip)}
 /** How long a recording may stand still before it is skipped. */
 const STALL_MS = 2500;
 
+/** How loud every voice is, 0..1. */
+let volume = 1;
+export function setVoiceVolume(next: number): void {
+  volume = Math.min(1, Math.max(0, Number.isFinite(next) ? next : 1));
+}
+
 export class VoiceChannel {
   private playing: HTMLAudioElement | null = null;
   /** Changes with every new line, so a finished old one cannot carry on. */
@@ -36,6 +42,7 @@ export class VoiceChannel {
         onEnd?.();
         return;
       }
+      audio.volume = volume;
       let done = false;
       const finish = () => {
         if (done) return;

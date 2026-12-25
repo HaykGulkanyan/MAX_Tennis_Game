@@ -157,6 +157,7 @@ for (const rate of [0, 0.5, 0.75, 1]) {
   const deals = CONTRACTS.filter((x) => contractDone(k, x.id)).length;
   console.log(`     win rate ${rate}: ${played} matches, ${k.record.tournamentsWon} titles, rank ${worldRank(k)}, ${k.money} cr, ${deals}/${CONTRACTS.length} contracts`);
   if (rate === 0) check('losing everything drops you down the rankings', (worldRank(k) ?? 999) > 25, worldRank(k));
+  if (rate === 0) check('losing pays under 100 credits a match, so the best racket takes 60 losses or more', k.money / played < 100, k.money / played);
   check(`two years at win rate ${rate} never get stuck`, !stuck && (rate < 1 || worldRank(k) === 1) && !!sanitizeCareer(JSON.parse(JSON.stringify(k))), stuck);
 }
 
