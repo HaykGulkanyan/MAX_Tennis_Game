@@ -71,7 +71,10 @@ export type UiScreen =
   /** Career mode: character creator, hub, and the rewards after a match. */
   | 'creator'
   | 'career'
-  | 'rewards';
+  | 'rewards'
+  /** Story mode: the chapter screen, and a cutscene playing. */
+  | 'story'
+  | 'scene';
 
 /**
  * The pages of the main menu, which is a small site of its own. They switch in
@@ -82,6 +85,14 @@ export type MenuPage = 'home' | 'play' | 'players' | 'venues' | 'guide' | 'setti
 
 /** Career match length: short sets (the default) or full-length ones. */
 export type StoryLength = 'short' | 'full';
+
+/** How cutscenes play: spoken voices, subtitle speed, and advancing by themselves. */
+export type CutsceneSettings = {
+  voices: boolean;
+  textSpeed: 'slow' | 'normal' | 'fast' | 'instant';
+  auto: boolean;
+};
+export const DEFAULT_CUTSCENE: CutsceneSettings = { voices: true, textSpeed: 'normal', auto: false };
 
 export type StoreState = {
   screen: UiScreen;
@@ -148,6 +159,8 @@ export type StoreState = {
   quickVs: string | null;
   /** Career match length. Remembered between visits. */
   storyLength: StoryLength;
+  /** Cutscene preferences. Remembered between visits. */
+  cutscene: CutsceneSettings;
 
   setScreen: (screen: UiScreen) => void;
   setMenuPage: (menuPage: MenuPage) => void;
@@ -179,6 +192,7 @@ export type StoreState = {
   setQuickAs: (id: string | null) => void;
   setQuickVs: (id: string | null) => void;
   setStoryLength: (length: StoryLength) => void;
+  setCutscene: (settings: Partial<CutsceneSettings>) => void;
   /** Mirror the parts of the match the HUD shows. Called at most a few Hz. */
   /**
    * Update the scoreboard the moment a point or game is won, rather than on
@@ -264,6 +278,22 @@ function loadStoryLength(): StoryLength {
   }
 }
 
+const CUTSCENE_KEY = 'maxtennis.cutscene';
+function loadCutscene(): CutsceneSettings {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(CUTSCENE_KEY) ?? '{}') as Partial<CutsceneSettings>;
+    return {
+      voices: typeof raw.voices === 'boolean' ? raw.voices : DEFAULT_CUTSCENE.voices,
+      textSpeed: ['slow', 'normal', 'fast', 'instant'].includes(raw.textSpeed as string)
+        ? (raw.textSpeed as CutsceneSettings['textSpeed'])
+        : DEFAULT_CUTSCENE.textSpeed,
+      auto: typeof raw.auto === 'boolean' ? raw.auto : DEFAULT_CUTSCENE.auto,
+    };
+  } catch {
+    return { ...DEFAULT_CUTSCENE };
+  }
+}
+
 const initial = {
   screen: 'menu' as UiScreen,
   menuPage: 'home' as MenuPage,
@@ -297,6 +327,7 @@ const initial = {
   quickAs: null as string | null,
   quickVs: null as string | null,
   storyLength: (typeof window === 'undefined' ? 'short' : loadStoryLength()) as StoryLength,
+  cutscene: typeof window === 'undefined' ? { ...DEFAULT_CUTSCENE } : loadCutscene(),
 };
 
 export const useStore = create<StoreState>((set) => ({
@@ -367,6 +398,16 @@ export const useStore = create<StoreState>((set) => ({
     }
     set({ storyLength });
   },
+  setCutscene: (settings) =>
+    set((s) => {
+      const cutscene = { ...s.cutscene, ...settings };
+      try {
+        window.localStorage.setItem(CUTSCENE_KEY, JSON.stringify(cutscene));
+      } catch {
+        // Not remembered, but still applies for this visit.
+      }
+      return { cutscene };
+    }),
   setScore: (scores, games) =>
     set((s) => ({
       scores: [scores[0], scores[1]],
@@ -406,6 +447,7 @@ export const useStore = create<StoreState>((set) => ({
       quickAs: s.quickAs,
       quickVs: s.quickVs,
       storyLength: s.storyLength,
+      cutscene: s.cutscene,
       cameraMode: s.cameraMode,
       rooms: s.rooms,
       onlineCount: s.onlineCount,

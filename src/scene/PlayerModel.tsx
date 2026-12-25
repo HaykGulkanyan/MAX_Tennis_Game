@@ -61,6 +61,12 @@ export type PlayerDrive = {
   serving: boolean;
   /** This player just won the point. */
   celebrating: boolean;
+  /** Cutscenes: stand at ease, arms down, instead of the ready stance. */
+  relaxed?: boolean;
+  /** Cutscenes: this character is speaking, so the head moves a little. */
+  talking?: boolean;
+  /** Cutscenes: indoors nobody holds a racket. */
+  hideRacket?: boolean;
 };
 
 /** Hand the model this frame's state. Cheap: it is a field write. */
@@ -515,7 +521,54 @@ const SWING_HOLD: Record<string, number> = { Forehand: 0.62, Backhand: 0.62, Ser
 /** Above this ball height a groundstroke becomes an overhead. */
 const OVERHEAD_HEIGHT = 1.9;
 
+/** One bone of the at-ease pose. */
+type EaseBone = { bone: THREE.Object3D; quaternion: THREE.Quaternion; position: THREE.Vector3 };
+
+/**
+ * The at-ease pose, worked out from the bind pose (standing straight, arms
+ * out): the same stance with the arms brought down to the sides.
+ */
+function easePose(model: THREE.Object3D): EaseBone[] {
+  const bones: THREE.Object3D[] = [];
+  model.traverse((n) => {
+    if ((n as THREE.Bone).isBone) bones.push(n);
+  });
+  const rest = bones.map((b) => b.quaternion.clone());
+  const at = (name: string) => bones.find((b) => b.name === THREE.PropertyBinding.sanitizeNodeName(name));
+  const from = new THREE.Vector3();
+  const to = new THREE.Vector3();
+  /** Turn a bone so that its child lies in this direction. */
+  const aim = (name: string, child: string, dir: THREE.Vector3) => {
+    const bone = at(name);
+    const end = at(child);
+    if (!bone?.parent || !end) return;
+    model.updateMatrixWorld(true);
+    const now = end.getWorldPosition(to).sub(bone.getWorldPosition(from)).normalize();
+    const world = new THREE.Quaternion()
+      .setFromUnitVectors(now, dir.normalize())
+      .multiply(bone.getWorldQuaternion(new THREE.Quaternion()));
+    bone.quaternion.copy(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
+  };
+  for (const side of ['L', 'R']) {
+    const hand = at(`hand.${side}`);
+    if (!hand) continue;
+    model.updateMatrixWorld(true);
+    const out = Math.sign(hand.getWorldPosition(new THREE.Vector3()).x) || 1;
+    aim(`upper_arm.${side}`, `forearm.${side}`, new THREE.Vector3(out * 0.2, -1, 0.04));
+    aim(`forearm.${side}`, `hand.${side}`, new THREE.Vector3(out * 0.1, -1, -0.28));
+  }
+  const pose = bones.map((bone) => ({ bone, quaternion: bone.quaternion.clone(), position: bone.position.clone() }));
+  bones.forEach((b, i) => b.quaternion.copy(rest[i]));
+  model.updateMatrixWorld(true);
+  return pose;
+}
+
 type Rig = {
+  /** The at-ease pose, and the parts moved on top of it. */
+  ease: EaseBone[];
+  chest: THREE.Object3D | null;
+  head: THREE.Object3D | null;
+  racket: THREE.Object3D | null;
   mixer: THREE.AnimationMixer;
   idle: THREE.AnimationAction;
   run: THREE.AnimationAction;
@@ -525,6 +578,8 @@ type Rig = {
 };
 
 function buildRig(model: THREE.Object3D, clips: THREE.AnimationClip[]): Rig {
+  // Before any clip plays, while the bones are still in the bind pose.
+  const ease = easePose(model);
   const mixer = new THREE.AnimationMixer(model);
   const clip = (name: string) => {
     const found = THREE.AnimationClip.findByName(clips, name);
@@ -556,6 +611,10 @@ function buildRig(model: THREE.Object3D, clips: THREE.AnimationClip[]): Rig {
   const idle = loop('Idle');
   idle.weight = 1;
   return {
+    ease,
+    chest: model.getObjectByName('chest') ?? null,
+    head: model.getObjectByName('head') ?? null,
+    racket: model.getObjectByName('Racket') ?? null,
     mixer,
     idle,
     run: loop('Run'),
@@ -698,6 +757,9 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
     shot: null as THREE.AnimationAction | null,
     shotLeft: 0,
     shotW: 0,
+    /** How far the at-ease pose is blended in; null until the first drive. */
+    easeW: null as number | null,
+    time: 0,
   });
 
   /** Play a one-shot clip (a swing or the celebration) from `at` seconds. */
@@ -796,6 +858,22 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
     }
 
     rig.mixer.update(delta);
+
+    // At ease, for cutscenes: blended over the clips, giving way to a cheer.
+    if (drive) {
+      if (rig.racket) rig.racket.visible = !drive.hideRacket;
+      const ease = drive.relaxed && !s.shot ? 1 : 0;
+      s.easeW = s.easeW === null ? ease : approach(s.easeW, ease, 7, delta);
+      if (s.easeW > 0.001) {
+        for (const e of rig.ease) {
+          e.bone.quaternion.slerp(e.quaternion, s.easeW);
+          e.bone.position.lerp(e.position, s.easeW);
+        }
+        s.time += delta;
+        rig.chest?.rotateX(Math.sin(s.time * 1.7) * 0.014 * s.easeW);
+        if (drive.talking) rig.head?.rotateX((Math.sin(s.time * 5.2) + Math.sin(s.time * 3.1)) * 0.025 * s.easeW);
+      }
+    }
 
     // The head inherits the chest's scale through the neck, so it is divided
     // back out.

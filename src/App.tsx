@@ -72,7 +72,13 @@ import { CreatorScreen } from './ui/career/CreatorScreen';
 import { CareerHub } from './ui/career/CareerHub';
 import { RewardsScreen } from './ui/career/RewardsScreen';
 import { PortraitStudio } from './ui/portraits';
+import { Cutscene } from './ui/story/Cutscene';
+import { StoryScreen } from './ui/story/StoryScreen';
 import './ui/career/career.css';
+import './ui/story/story.css';
+import { mission as storyMission } from './story/missions';
+import { activeRound } from './story/story';
+import type { Effects } from './story/types';
 import { useCareer } from './career/useCareer';
 import { displayName as careerName, effectiveAttributes } from './career/career';
 import type { MatchResult } from './career/career';
@@ -125,10 +131,15 @@ function quickMatchConfig(attributes?: [Attributes, Attributes]): MatchConfig {
   });
 }
 
-/** A career match: the story length setting, on the venue's surface, with real attributes. */
-function careerMatchConfig(attributes: [Attributes, Attributes]): MatchConfig {
+/**
+ * A career match: on the venue's surface, with real attributes. One short set,
+ * or best of three for story finals; full-length sets if Settings says so.
+ */
+function careerMatchConfig(attributes: [Attributes, Attributes], length: 'short' | 'short3' = 'short'): MatchConfig {
   const { storyLength, venue } = useStore.getState();
-  const format = storyLength === 'full' ? FORMATS.full.format : FORMATS.short.format;
+  const full = storyLength === 'full';
+  const format =
+    length === 'short3' ? (full ? FORMATS.full3.format : FORMATS.short3.format) : full ? FORMATS.full.format : FORMATS.short.format;
   return defaultConfig({ format: { ...format }, surface: VENUE_SURFACE[venue], attributes });
 }
 
@@ -233,6 +244,9 @@ export default function App() {
   const [joiningCode, setJoiningCode] = useState<string | null>(null);
   /** Bumped to force the Canvas to remount cleanly between matches. */
   const [sceneKey, setSceneKey] = useState(0);
+  /** The cutscene playing, and what happens after it. */
+  const [cutscene, setCutscene] = useState<{ id: string; replay: boolean; n: number } | null>(null);
+  const afterScene = useRef<(() => void) | null>(null);
 
   // Detect a device that cannot play: the controls need a real pointer and a
   // keyboard. Menus still render on a phone (the link gets shared around), but
@@ -529,11 +543,18 @@ export default function App() {
   const careerRecorded = useRef(false);
 
   const startCareerMatch = useCallback(() => {
-    const { career, opponentId } = useCareer.getState();
-    const opponent = opponentId ? rosterPlayer(opponentId) : undefined;
+    const { career, opponentId, matchKind } = useCareer.getState();
+    // A story match plays the active mission's next round; a free match the picked opponent.
+    const story = matchKind === 'story' && career ? activeRound(career) : null;
+    const opponent = story ? rosterPlayer(story.round.opponent) : opponentId ? rosterPlayer(opponentId) : undefined;
     if (!career || !opponent) {
-      setScreen(career ? 'career' : 'menu');
+      setScreen(career ? (matchKind === 'story' ? 'story' : 'career') : 'menu');
       return;
+    }
+    if (story) {
+      useStore.getState().setVenue(story.round.venue);
+      // The result is recorded against this id when the match ends.
+      useCareer.getState().setOpponent(story.round.opponent);
     }
     initAudio();
     playUiClick();
@@ -545,7 +566,7 @@ export default function App() {
       { name: career.identity.nickname || careerName(career), color: career.color, avatar: career.avatar },
       { name: fullName(opponent), color: opponent.color, avatar: opponent.avatar },
     ]);
-    const config = careerMatchConfig([effectiveAttributes(career), { ...opponent.attributes }]);
+    const config = careerMatchConfig([effectiveAttributes(career), { ...opponent.attributes }], story?.round.format);
     buildEngine('authority', 0, (snapshot, s) => ai(snapshot, s), undefined, undefined, config);
     setMode('career');
     setScreen('playing');
@@ -951,7 +972,9 @@ export default function App() {
     resetCrowd();
     hushUmpire();
     useStore.getState().reset();
-    if (backToCareer && useCareer.getState().career) setScreen('career');
+    if (backToCareer && useCareer.getState().career) {
+      setScreen(useCareer.getState().matchKind === 'story' ? 'story' : 'career');
+    }
   }, [setScreen, teardown]);
 
   /** Rematch: every match starts with a venue vote, rematches included. */
@@ -963,7 +986,8 @@ export default function App() {
       resetCrowd();
       hushUmpire();
       useStore.getState().reset();
-      setScreen(useCareer.getState().lastRewards ? 'rewards' : 'career');
+      const { lastRewards, matchKind } = useCareer.getState();
+      setScreen(lastRewards ? 'rewards' : matchKind === 'story' ? 'story' : 'career');
       return;
     }
     if (currentMode === 'ai' || currentMode === 'practice') {
@@ -1024,6 +1048,82 @@ export default function App() {
     useStore.getState().setMenuPage('players');
     setScreen('menu');
   }, [setScreen]);
+
+  // --- Story mode ------------------------------------------------------------
+
+  const openStory = useCallback(() => {
+    playUiClick();
+    setScreen(useCareer.getState().career ? 'story' : 'menu');
+  }, [setScreen]);
+
+  /** Play a scene, then carry on. No scene: carry on at once. */
+  const playScene = useCallback(
+    (sceneId: string | undefined, then: () => void, replay = false) => {
+      if (!sceneId) {
+        then();
+        return;
+      }
+      afterScene.current = then;
+      setCutscene({ id: sceneId, replay, n: Date.now() });
+      setScreen('scene');
+    },
+    [setScreen],
+  );
+
+  const sceneFinished = useCallback(
+    (effects: Effects[]) => {
+      const current = cutscene;
+      if (current && !current.replay) useCareer.getState().sceneWatched(current.id, effects);
+      const then = afterScene.current;
+      afterScene.current = null;
+      setCutscene(null);
+      if (then) then();
+      else setScreen('story');
+    },
+    [cutscene, setScreen],
+  );
+
+  /** The active mission's next match: straight to court, at the mission's venue. */
+  const startStoryMatch = useCallback(() => {
+    useCareer.getState().setMatchKind('story');
+    startCareerMatch();
+  }, [startCareerMatch]);
+
+  const playMission = useCallback(
+    (id: string) => {
+      const m = storyMission(id);
+      const store = useCareer.getState();
+      if (!m || !store.beginMission(id)) return;
+      initAudio();
+      playUiClick();
+      if (m.scene) {
+        playScene(m.scene, () => {
+          useCareer.getState().finishSceneMission(id);
+          setScreen('rewards');
+        });
+        return;
+      }
+      const career = useCareer.getState().career;
+      const active = career ? activeRound(career) : null;
+      if (!active) return;
+      // A tournament picked up again replays the scene of the round it stopped at.
+      playScene(active.index === 0 ? m.intro : active.round.scene, startStoryMatch);
+    },
+    [playScene, setScreen, startStoryMatch],
+  );
+
+  /** After the rewards screen: the next round, the mission's last scene, or back where we came from. */
+  const continueFromRewards = useCallback(() => {
+    const { storyStep, lastMission, clearRewards, clearStoryStep } = useCareer.getState();
+    clearRewards();
+    if (!lastMission) {
+      setScreen('career');
+      return;
+    }
+    clearStoryStep();
+    if (storyStep?.kind === 'round') playScene(storyStep.scene, startStoryMatch);
+    else playScene(storyStep?.scene, () => setScreen('story'));
+  }, [playScene, setScreen, startStoryMatch]);
 
   if (unsupported && screen !== 'menu') return <UnsupportedScreen />;
 
@@ -1103,7 +1203,8 @@ export default function App() {
           }}
           onCreate={(result) => {
             useCareer.getState().create(result);
-            setScreen('career');
+            // A new career opens on the story: the chapter 1 card, then the first scene.
+            setScreen('story');
           }}
         />
       )}
@@ -1111,8 +1212,10 @@ export default function App() {
         <CareerHub
           onPlay={(opponentId) => {
             useCareer.getState().setOpponent(opponentId);
+            useCareer.getState().setMatchKind('free');
             openSoloVote('career');
           }}
+          onStory={openStory}
           onCollection={openCollection}
           onMenu={() => {
             playUiClick();
@@ -1123,15 +1226,25 @@ export default function App() {
       )}
       {screen === 'rewards' && (
         <RewardsScreen
-          onContinue={() => {
-            useCareer.getState().clearRewards();
-            setScreen('career');
-          }}
+          onContinue={continueFromRewards}
           onCollection={() => {
             useCareer.getState().clearRewards();
             openCollection();
           }}
         />
+      )}
+      {screen === 'story' && (
+        <StoryScreen
+          onPlay={playMission}
+          onReplay={(id) => playScene(id, () => setScreen('story'), true)}
+          onBack={() => {
+            playUiClick();
+            setScreen('career');
+          }}
+        />
+      )}
+      {screen === 'scene' && cutscene && (
+        <Cutscene key={cutscene.n} sceneId={cutscene.id} replay={cutscene.replay} onDone={sceneFinished} />
       )}
       <PortraitStudio />
     </div>

@@ -89,9 +89,41 @@ export type Career = {
   equippedRacket: string;
   achievements: string[];
   history: MatchLog[];
-  /** Story progress; filled in by the story mode (Phase 3). */
-  story: { chapter: number; completedMissions: string[]; flags: Record<string, number> };
+  story: StoryState;
 };
+
+/** Story progress: the rules live in story/story.ts, the save shape here. */
+export type StoryState = {
+  /** 1-6; 7 once the story is complete. */
+  chapter: number;
+  /** The last chapter whose title card was shown. */
+  chapterSeen: number;
+  /** Every mission finished, successfully or not. */
+  completedMissions: string[];
+  /** Finished without success: can be retried. A subset of completedMissions. */
+  failedMissions: string[];
+  /** Choices and story facts. */
+  flags: Record<string, number>;
+  /** Bond with each story character, 0-10; missing means their starting bond. */
+  bonds: Record<string, number>;
+  /** For the scene gallery. */
+  seenScenes: string[];
+  /** A mission in progress: which round of its tournament is next. */
+  active: { missionId: string; round: number } | null;
+};
+
+export function emptyStory(): StoryState {
+  return {
+    chapter: 1,
+    chapterSeen: 0,
+    completedMissions: [],
+    failedMissions: [],
+    flags: {},
+    bonds: {},
+    seenScenes: [],
+    active: null,
+  };
+}
 
 // --- Creating -------------------------------------------------------------------
 
@@ -149,7 +181,7 @@ export function newCareer(input: NewCareerInput, now = new Date()): Career {
     equippedRacket: 'racket-club',
     achievements: [],
     history: [],
-    story: { chapter: 1, completedMissions: [], flags: {} },
+    story: emptyStory(),
   };
   // Starting players and starter items.
   return applyUnlocks(career).career;
@@ -231,6 +263,35 @@ function sanitizeHistory(raw: unknown): MatchLog[] {
   return out;
 }
 
+function numberMap(raw: unknown, lo: number, hi: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 300)) {
+    if (typeof v === 'number' && Number.isFinite(v)) out[k.slice(0, 40)] = Math.max(lo, Math.min(hi, v));
+  }
+  return out;
+}
+
+export function sanitizeStory(raw: unknown): StoryState {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const completed = stringList(r.completedMissions).slice(0, 500);
+  const a = r.active && typeof r.active === 'object' ? (r.active as Record<string, unknown>) : null;
+  const chapter = clampInt(r.chapter, 1, 7, 1);
+  return {
+    chapter,
+    chapterSeen: clampInt(r.chapterSeen, 0, chapter, 0),
+    completedMissions: completed,
+    failedMissions: stringList(r.failedMissions, (id) => completed.includes(id)),
+    flags: numberMap(r.flags, -1e6, 1e6),
+    bonds: numberMap(r.bonds, 0, 10),
+    seenScenes: stringList(r.seenScenes).slice(0, 500),
+    active:
+      a && typeof a.missionId === 'string'
+        ? { missionId: a.missionId.slice(0, 60), round: clampInt(a.round, 0, 9, 0) }
+        : null,
+  };
+}
+
 /**
  * Accept a career from storage. Returns null only when there is nothing
  * recognisable at all; anything else is repaired field by field.
@@ -245,13 +306,6 @@ export function sanitizeCareer(raw: unknown): Career | null {
   const owned = stringList(r.ownedItems, (id) => !!item(id));
   for (const id of STARTER_ITEMS) if (!owned.includes(id)) owned.push(id);
   const equipped = typeof r.equippedRacket === 'string' && owned.includes(r.equippedRacket) ? r.equippedRacket : 'racket-club';
-  const storyRaw = (r.story && typeof r.story === 'object' ? r.story : {}) as Record<string, unknown>;
-  const flags: Record<string, number> = {};
-  if (storyRaw.flags && typeof storyRaw.flags === 'object') {
-    for (const [k, v] of Object.entries(storyRaw.flags as Record<string, unknown>)) {
-      if (typeof v === 'number' && Number.isFinite(v)) flags[k.slice(0, 40)] = v;
-    }
-  }
   const level = clampInt(r.level, 1, MAX_LEVEL, 1);
   const career: Career = {
     version: CAREER_VERSION,
@@ -274,11 +328,7 @@ export function sanitizeCareer(raw: unknown): Career | null {
     equippedRacket: equipped,
     achievements: stringList(r.achievements, (id) => ACHIEVEMENTS.some((a) => a.id === id)),
     history: sanitizeHistory(r.history),
-    story: {
-      chapter: clampInt(storyRaw.chapter, 1, 7, 1),
-      completedMissions: stringList(storyRaw.completedMissions).slice(0, 500),
-      flags,
-    },
+    story: sanitizeStory(r.story),
   };
   // The racket shown is always the racket equipped.
   career.avatar.racketModel = item(equipped)?.racketModel ?? 'club';

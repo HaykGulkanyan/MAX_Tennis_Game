@@ -62,10 +62,11 @@ aces, double faults, first serves in, winners, errors and perfect shots.
 
 The chair umpire calls every point the way it is called at a Grand Slam,
 server's score first: "Fifteen, love.", "Thirty all.", "Deuce!",
-"Advantage, Hayk!", "Game, Hayk. Hayk leads, two games to one.",
-"Game, set and match, Hayk!". The voice is the best one installed on your
-device: a natural-sounding British male voice where there is one (Edge's
-"Microsoft Ryan", Chrome's "Google UK English Male", the Mac's "Daniel").
+"Advantage, Max!", "Game, Max. Max leads. Two games to one.",
+"Game, set and match, Max!". The voice is recorded, so it sounds the same on
+every device. It knows the names of all the collection players, Max and the
+computer; for any other name it makes the call without it ("Advantage,
+server.").
 
 ## Venues
 
@@ -121,6 +122,25 @@ come from them. Career matches are one short set (first to 4 games) by default;
 
 The career saves itself after every change, with a backup of the save before
 it. If a save cannot be read, the backup is loaded and the hub says so.
+
+## Story mode
+
+**The Road to Legend** runs through six chapters, from an unknown in Port
+Solano to the Crown Championship: 30+ main missions, 16 side stories and 11
+characters. A new career opens straight into it, and **Continue story** on the
+career hub picks it up again.
+
+- **Scenes** play in 3D with subtitles and recorded voices, one for each
+  character. Your own name is only shown, never spoken.
+  Click, Space or Enter continues, 1-4 picks an answer, Esc skips to the next
+  choice. Voices, subtitle speed and auto-advance are in Settings.
+- **Choices** change how close you are to people (or how much a rival respects
+  you). That opens side stories and changes later scenes and the ending.
+- **Missions** are scenes, matches with an objective (win, hit perfect shots,
+  serve aces...) or small tournaments whose final is best of three sets.
+- **Losing never blocks the story.** People react, the story moves on, and you
+  can retry the mission later for its full reward.
+- **People** shows every bond; **Scenes** replays anything you have watched.
 
 ## Player collection
 
@@ -184,6 +204,7 @@ The rules engine has a headless check suite. Run it with:
 ```bash
 npm run check        # everything: rules, network guest, career, full AI matches
 npm run check:sim    # the rules engine
+npm run check:story  # story script and rules: plays the whole story many ways
 npm run check:career # career rules: XP, levels, unlocks, shop, save and recovery
 npm run check:match  # whole AI-vs-AI matches on every surface and format
 ```

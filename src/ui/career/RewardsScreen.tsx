@@ -12,6 +12,7 @@ import type { Unlock } from '../../career/career';
 import { item } from '../../career/catalog';
 import { TIER_INFO, fullName, rosterPlayer } from '../../career/roster';
 import { useCareer } from '../../career/useCareer';
+import type { MissionSummary } from '../../story/story';
 import { playCrowdCheer, playUiClick } from '../../audio/sfx';
 import { Portrait } from '../portraits';
 
@@ -64,9 +65,42 @@ function UnlockCard(props: { unlock: Unlock }): React.ReactElement | null {
   );
 }
 
+function MissionPanel(props: { summary: MissionSummary }): React.ReactElement | null {
+  const m = props.summary;
+  // A mission that was only a scene: its title and XP are already on the card.
+  if (m.stage === 'success' && m.objectives.length === 0 && !m.titleWon && !m.chapterComplete) return null;
+  return (
+    <div className={`rw-mission is-${m.stage}`}>
+      {m.stage === 'advance' && <p className="rw-mission-head">Through to the {m.nextLabel?.toLowerCase() || 'next round'}!</p>}
+      {m.stage === 'success' && m.objectives.length > 0 && <p className="rw-mission-head">Mission complete · {m.title}</p>}
+      {m.stage === 'failure' && <p className="rw-mission-head">Mission not completed · {m.title}</p>}
+      {m.titleWon && <p className="rw-title-won">🏆 {m.titleWon} champion</p>}
+      {m.stage !== 'advance' && m.objectives.length > 0 && (
+        <ul className="rw-objectives">
+          {m.objectives.map((o) => (
+            <li key={o.label} className={o.met ? 'is-met' : 'is-missed'}>
+              {o.met ? '✓' : '✗'} {o.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      {m.xp > 0 && m.objectives.length > 0 && (
+        <p className="cr-muted cr-small">
+          Mission reward: +{m.xp} XP{m.money > 0 ? ` · +${m.money.toLocaleString()} cr` : ''} (included in the total)
+        </p>
+      )}
+      {m.stage === 'failure' && (
+        <p className="cr-muted cr-small">The story goes on. You can try this mission again from the story screen.</p>
+      )}
+      {m.chapterComplete && <p className="rw-chapter">Chapter {m.chapterComplete} complete</p>}
+    </div>
+  );
+}
+
 export function RewardsScreen(props: { onContinue: () => void; onCollection: () => void }): React.ReactElement | null {
   const rewards = useCareer((s) => s.lastRewards);
   const result = useCareer((s) => s.lastResult);
+  const mission = useCareer((s) => s.lastMission);
   /** Which XP segment is animating: one per level the match passed through. */
   const [segment, setSegment] = useState(0);
   const [revealed, setRevealed] = useState(0);
@@ -92,7 +126,7 @@ export function RewardsScreen(props: { onContinue: () => void; onCollection: () 
     return () => window.clearTimeout(t);
   }, [rewards, barDone, revealed]);
 
-  if (!rewards || !result) return null;
+  if (!rewards || (!result && !mission)) return null;
 
   // Bar state for the current segment.
   const shown = Math.min(segment, segments - 1);
@@ -104,7 +138,7 @@ export function RewardsScreen(props: { onContinue: () => void; onCollection: () 
   const toPct = (to / need) * 100;
   const levelledUp = rewards.levelsGained > 0 && segment > 0;
 
-  const opponent = rosterPlayer(result.opponentId);
+  const opponent = result ? rosterPlayer(result.opponentId) : undefined;
   const skip = () => {
     setSegment(segments);
     setRevealed(rewards.unlocks.length);
@@ -114,11 +148,20 @@ export function RewardsScreen(props: { onContinue: () => void; onCollection: () 
   return (
     <div className="rw-screen" onClick={allShown ? undefined : skip}>
       <div className="rw-card" onClick={(e) => e.stopPropagation()}>
-        <p className={`rw-result ${result.won ? 'is-win' : 'is-loss'}`}>{result.won ? 'Victory' : 'Defeat'}</p>
-        <p className="cr-muted">
-          vs {opponent ? fullName(opponent) : 'Opponent'} · {result.sets.map(([a, b]) => `${a}-${b}`).join(', ')}
-        </p>
-        {!result.won && <p className="rw-encourage">Every loss teaches something. You still earned XP from this one.</p>}
+        {result ? (
+          <>
+            <p className={`rw-result ${result.won ? 'is-win' : 'is-loss'}`}>{result.won ? 'Victory' : 'Defeat'}</p>
+            <p className="cr-muted">
+              vs {opponent ? fullName(opponent) : 'Opponent'} · {result.sets.map(([a, b]) => `${a}-${b}`).join(', ')}
+            </p>
+          </>
+        ) : (
+          <p className="rw-result is-win">{mission?.title}</p>
+        )}
+        {mission && <MissionPanel summary={mission} />}
+        {result && !result.won && mission?.stage !== 'success' && (
+          <p className="rw-encourage">Every loss teaches something. You still earned XP from this one.</p>
+        )}
 
         <div className="rw-xp">
           <span className="cr-xp-level">LV {level}</span>
@@ -144,6 +187,7 @@ export function RewardsScreen(props: { onContinue: () => void; onCollection: () 
           </p>
         )}
 
+        {result ? (
         <dl className="rw-figures">
           <div>
             <dt>Prize money</dt>
@@ -162,6 +206,9 @@ export function RewardsScreen(props: { onContinue: () => void; onCollection: () 
             <dd>{result.winners}</dd>
           </div>
         </dl>
+        ) : (
+          rewards.money > 0 && <p className="cr-muted">+{rewards.money.toLocaleString()} credits</p>
+        )}
 
         {rewards.unlocks.length > 0 && (
           <div className="rw-unlocks">
@@ -178,7 +225,7 @@ export function RewardsScreen(props: { onContinue: () => void; onCollection: () 
             </button>
           ) : (
             <>
-              {rewards.unlocks.some((u) => u.kind === 'player') && (
+              {rewards.unlocks.some((u) => u.kind === 'player') && !mission && (
                 <button
                   type="button"
                   className="cr-btn cr-btn-ghost"

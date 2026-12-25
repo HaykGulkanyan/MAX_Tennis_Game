@@ -11,7 +11,7 @@ import type { CameraMode } from '../../game/types';
 import { displayName } from '../../career/career';
 import { useCareer } from '../../career/useCareer';
 import { useStore } from '../../state/store';
-import type { StoryLength } from '../../state/store';
+import type { CutsceneSettings, StoryLength } from '../../state/store';
 import { CourtLines, PageTitle } from './chrome';
 import type { SiteActions } from './chrome';
 
@@ -26,6 +26,13 @@ const STORY_LENGTHS: { value: StoryLength; label: string; note: string }[] = [
   { value: 'full', label: 'Full sets', note: 'Real six-game sets with tie-breaks. Much longer matches.' },
 ];
 
+const TEXT_SPEEDS: { value: CutsceneSettings['textSpeed']; label: string }[] = [
+  { value: 'slow', label: 'Slow' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'fast', label: 'Fast' },
+  { value: 'instant', label: 'Instant' },
+];
+
 export function SettingsPage(props: { actions: SiteActions }): React.ReactElement {
   const umpireVoice = useStore((s) => s.umpireVoice);
   const setUmpireVoice = useStore((s) => s.setUmpireVoice);
@@ -35,6 +42,8 @@ export function SettingsPage(props: { actions: SiteActions }): React.ReactElemen
   const setFormat = useStore((s) => s.setFormat);
   const storyLength = useStore((s) => s.storyLength);
   const setStoryLength = useStore((s) => s.setStoryLength);
+  const cutscene = useStore((s) => s.cutscene);
+  const setCutscene = useStore((s) => s.setCutscene);
   const career = useCareer((s) => s.career);
   const remove = useCareer((s) => s.remove);
   const [confirm, setConfirm] = useState(false);
@@ -102,6 +111,59 @@ export function SettingsPage(props: { actions: SiteActions }): React.ReactElemen
               ))}
             </div>
             <p className="st-muted st-small st-note">{STORY_LENGTHS.find((l) => l.value === storyLength)?.note}</p>
+          </section>
+
+          <section className="st-card set-card" aria-labelledby="set-scenes">
+            <h2 id="set-scenes" className="st-card-title">
+              Story scenes
+            </h2>
+            <div className="st-switch-row">
+              <span>
+                <span className="st-strong">Spoken voices</span>
+                <span className="st-muted st-small st-block">
+                  Every character speaks their lines. Subtitles always show.
+                </span>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cutscene.voices}
+                aria-label="Spoken voices"
+                className={`st-switch ${cutscene.voices ? 'is-on' : ''}`}
+                onClick={() => setCutscene({ voices: !cutscene.voices })}
+              >
+                <span />
+              </button>
+            </div>
+            <div className="st-switch-row">
+              <span>
+                <span className="st-strong">Auto-advance</span>
+                <span className="st-muted st-small st-block">Move to the next line by itself once a line is read.</span>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cutscene.auto}
+                aria-label="Auto-advance"
+                className={`st-switch ${cutscene.auto ? 'is-on' : ''}`}
+                onClick={() => setCutscene({ auto: !cutscene.auto })}
+              >
+                <span />
+              </button>
+            </div>
+            <p className="st-muted st-small">Subtitle speed</p>
+            <div className="st-segmented" role="group" aria-label="Subtitle speed">
+              {TEXT_SPEEDS.map((t) => (
+                <button
+                  key={t.value}
+                  type="button"
+                  aria-pressed={cutscene.textSpeed === t.value}
+                  onClick={() => setCutscene({ textSpeed: t.value })}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
           </section>
 
           <section className="st-card set-card" aria-labelledby="set-quick">

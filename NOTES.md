@@ -230,6 +230,47 @@ Lessons worth keeping:
   set takes over ten minutes and timers lag by seconds. Use a small window for
   real matches, and the dev hook for screens that only need a state.
 
+## Phase 3: the story
+
+All story rules are pure functions, tested headless by `test/story.check.ts`,
+which validates the script and plays the whole story through many times.
+
+- `story/characters.ts` — the cast and their starting bonds. Rivals
+  take their look from the collection roster.
+- `story/scenes.ts` — the script. Lines can carry conditions (`if`) on flags,
+  bonds and earlier results; choices carry effects.
+- `story/missions.ts` — chapters and missions. The last main mission of a
+  chapter closes it, won or lost.
+- `story/story.ts` — conditions, mission state, `recordStoryMatch`,
+  `completeMission`. Save shape is `StoryState` in `career/career.ts`.
+- `ui/story/Cutscene.tsx` — the scene player; `ui/story/sets.tsx` — the rooms.
+  Court scenes reuse the match `Court`.
+- `ui/story/StoryScreen.tsx` — road, people, scene gallery, chapter cards.
+
+App.tsx drives the flow: `playMission` → scene → match → rewards →
+`continueFromRewards` → next round or closing scene. Scene choices are saved
+when the scene ends, not as they are made.
+
+- **Match the script to the venue's surface.** Beach is clay, Paris is grass,
+  Sydney is hard (`game/venues.ts`).
+- **CSS prefixes:** the menu site owns `st-`; story screens use `sy-` and `cs-`.
+
+### Voices
+
+Every spoken line, story and umpire, is a recording in `public/voices`, made
+ahead of time with the Kokoro neural voice model (Apache-2.0). Browser speech
+is not used.
+
+- `audio/voiceLines.ts` — casting, and the list of everything that is said. A
+  recording's file name comes from its voice and words.
+- `audio/voices.ts` — playback. A missing recording is skipped, never waited for.
+- After changing a line or a voice: `npm install --no-save kokoro-js`, then
+  `npm run voices` (Mac only; it records just what is missing). `npm run
+  check:voices` fails until that is done.
+- Lines that need the player's name carry a `spoken` wording without it.
+- The umpire's calls are joined from short clips, with names only for players
+  we have recorded.
+
 ## Player model
 
 The players are a rigged, animated glTF model, `public/models/player.glb`,

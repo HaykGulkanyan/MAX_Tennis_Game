@@ -27,6 +27,8 @@ import type { Item } from '../../career/catalog';
 import { describe, progressToward } from '../../career/requirements';
 import { TIER_INFO, fullName, overall, rosterPlayer } from '../../career/roster';
 import { useCareer } from '../../career/useCareer';
+import { chapterInfo, mission } from '../../story/missions';
+import { currentMainMission, isStoryComplete, openSideMissions } from '../../story/story';
 import { playUiClick } from '../../audio/sfx';
 import { Portrait } from '../portraits';
 import { AttributeBars, XpBar } from './controls';
@@ -54,7 +56,7 @@ function NextMatch(props: { career: Career; onPlay: (opponentId: string) => void
   return (
     <>
       <p className="cr-muted cr-gap">
-        Your overall is <strong>{me}</strong>. Stronger opponents pay more XP and prize money. Story matches are a single
+        Your overall is <strong>{me}</strong>. Stronger opponents pay more XP and prize money. Free matches are a single
         short set: first to 4 games.
       </p>
       <div className="hub-opponents">
@@ -188,7 +190,7 @@ function ItemCard(props: { it: Item; career: Career }): React.ReactElement {
   } else {
     action = (
       <span className="cr-locked-note">
-        🔒 {it.unlock ? describe(it.unlock, nameOf) : 'Not available'}
+        🔒 {it.unlock ? describe(it.unlock, nameOf) : (it.storyHint ?? 'Not available')}
         {req && ` (${req.have}/${req.need})`}
       </span>
     );
@@ -282,8 +284,35 @@ function Achievements(props: { career: Career }): React.ReactElement {
   );
 }
 
+function StoryBanner(props: { career: Career; onStory: () => void }): React.ReactElement {
+  const { career } = props;
+  const complete = isStoryComplete(career);
+  const chapter = chapterInfo(Math.min(career.story.chapter, 6));
+  const next = currentMainMission(career);
+  const active = career.story.active ? mission(career.story.active.missionId) : undefined;
+  const sides = openSideMissions(career).length;
+  return (
+    <button type="button" className={`hub-story venue-${chapter?.venue ?? 'beach'}`} onClick={props.onStory}>
+      <span className="hub-story-kicker">{complete ? 'Story complete' : `Story · Chapter ${career.story.chapter}`}</span>
+      <span className="hub-story-title">{complete ? 'The Road to Legend' : chapter?.title}</span>
+      <span className="hub-story-next">
+        {complete
+          ? 'Replay scenes, finish side stories, retry missions.'
+          : active
+            ? `In progress: ${active.title}`
+            : next
+              ? `Next: ${next.title}`
+              : ''}
+        {sides > 0 && ` · ${sides} side ${sides === 1 ? 'story' : 'stories'} open`}
+      </span>
+      <span className="hub-story-cta">{complete ? 'Open story' : 'Continue story ▸'}</span>
+    </button>
+  );
+}
+
 export function CareerHub(props: {
   onPlay: (opponentId: string) => void;
+  onStory: () => void;
   onCollection: () => void;
   onMenu: () => void;
   onNewCareer: () => void;
@@ -350,6 +379,8 @@ export function CareerHub(props: {
           This browser refused to save. Progress from now on may be lost when you close the page.
         </p>
       )}
+
+      <StoryBanner career={career} onStory={props.onStory} />
 
       <div className="hub-body">
         <nav className="hub-tabs" role="tablist" aria-label="Career">

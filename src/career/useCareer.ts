@@ -19,6 +19,15 @@ import type { Career, MatchResult, NewCareerInput, Rewards, ShopResult } from '.
 import { SaveManager } from './save';
 import type { LoadResult } from './save';
 import type { AttributeKey } from '../game/rules';
+import {
+  completeSceneMission,
+  finishScene,
+  recordStoryMatch,
+  seeChapterCard,
+  startMission,
+} from '../story/story';
+import type { MissionSummary, StoryStep } from '../story/story';
+import type { Effects } from '../story/types';
 
 export type CareerState = {
   career: Career | null;
@@ -32,6 +41,12 @@ export type CareerState = {
   lastResult: MatchResult | null;
   /** Roster id of the opponent picked for the next career match. */
   opponentId: string | null;
+  /** Whether the match being played is a free career match or a story mission's. */
+  matchKind: 'free' | 'story';
+  /** The story part of the last rewards, if they came from a mission. */
+  lastMission: MissionSummary | null;
+  /** What the story does after the rewards screen: another round, or the outro. */
+  storyStep: StoryStep | null;
 
   load: () => void;
   create: (input: NewCareerInput) => Career;
@@ -44,6 +59,15 @@ export type CareerState = {
   setOpponent: (id: string | null) => void;
   recordMatch: (result: MatchResult) => Rewards | null;
   clearRewards: () => void;
+  /** Start or continue a story mission; false if it cannot be played now. */
+  beginMission: (id: string) => boolean;
+  setMatchKind: (kind: 'free' | 'story') => void;
+  /** A scene was watched: save its choices. Not for replays. */
+  sceneWatched: (sceneId: string, effects: Effects[]) => void;
+  /** A scene-only mission is over: reward it. */
+  finishSceneMission: (id: string) => void;
+  seeChapter: () => void;
+  clearStoryStep: () => void;
 };
 
 const saves = new SaveManager();
@@ -62,6 +86,9 @@ export const useCareer = create<CareerState>((set, get) => {
     lastRewards: null,
     lastResult: null,
     opponentId: null,
+    matchKind: 'free',
+    lastMission: null,
+    storyStep: null,
 
     load: () => {
       const result = saves.load();
@@ -72,12 +99,28 @@ export const useCareer = create<CareerState>((set, get) => {
     },
     create: (input) => {
       const career = newCareer(input);
-      set({ career, saved: saves.save(career), loadStatus: 'ok', lastRewards: null, lastResult: null });
+      set({
+        career,
+        saved: saves.save(career),
+        loadStatus: 'ok',
+        lastRewards: null,
+        lastResult: null,
+        lastMission: null,
+        storyStep: null,
+      });
       return career;
     },
     remove: () => {
       saves.delete();
-      set({ career: null, loadStatus: 'none', lastRewards: null, lastResult: null, opponentId: null });
+      set({
+        career: null,
+        loadStatus: 'none',
+        lastRewards: null,
+        lastResult: null,
+        opponentId: null,
+        lastMission: null,
+        storyStep: null,
+      });
     },
     upgrade: (key) => {
       const c = get().career;
@@ -106,12 +149,47 @@ export const useCareer = create<CareerState>((set, get) => {
     recordMatch: (result) => {
       const c = get().career;
       if (!c) return null;
+      if (get().matchKind === 'story') {
+        const story = recordStoryMatch(c, result);
+        if (story) {
+          commit(story.career);
+          set({ lastRewards: story.rewards, lastResult: result, lastMission: story.summary, storyStep: story.step });
+          return story.rewards;
+        }
+      }
       const { career, rewards } = applyMatchResult(c, result);
       commit(career);
-      set({ lastRewards: rewards, lastResult: result });
+      set({ lastRewards: rewards, lastResult: result, lastMission: null, storyStep: null });
       return rewards;
     },
-    clearRewards: () => set({ lastRewards: null, lastResult: null }),
+    clearRewards: () => set({ lastRewards: null, lastResult: null, lastMission: null }),
+    beginMission: (id) => {
+      const c = get().career;
+      if (!c) return false;
+      const next = startMission(c, id);
+      if (next === c && c.story.active?.missionId !== id) return false;
+      commit(next);
+      set({ storyStep: null });
+      return true;
+    },
+    setMatchKind: (matchKind) => set({ matchKind }),
+    sceneWatched: (sceneId, effects) => {
+      const c = get().career;
+      if (c) commit(finishScene(c, sceneId, effects));
+    },
+    finishSceneMission: (id) => {
+      const c = get().career;
+      if (!c) return;
+      const done = completeSceneMission(c, id);
+      if (!done) return;
+      commit(done.career);
+      set({ lastRewards: done.rewards, lastResult: null, lastMission: done.summary, storyStep: { kind: 'outro' } });
+    },
+    seeChapter: () => {
+      const c = get().career;
+      if (c) commit(seeChapterCard(c));
+    },
+    clearStoryStep: () => set({ storyStep: null }),
   };
 });
 

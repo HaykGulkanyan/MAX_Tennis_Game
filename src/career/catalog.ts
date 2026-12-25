@@ -104,6 +104,8 @@ export type Item = {
   price: number;
   /** Earned through the career instead of (or as well as) bought. */
   unlock?: Requirement;
+  /** Given by a story mission instead: how to earn it, for the locked card. */
+  storyHint?: string;
   /** Rackets: the frame model they set. */
   racketModel?: RacketModel;
   /** Rackets: attribute bonuses while equipped. */
@@ -117,6 +119,7 @@ export const ITEMS: Item[] = [
   { id: 'racket-control', kind: 'racket', label: 'Control 95', blurb: 'Small head, pinpoint placement.', price: 600, racketModel: 'control', bonus: { accuracy: 4, consistency: 2, power: -1 } },
   { id: 'racket-power', kind: 'racket', label: 'Power 110', blurb: 'Oversized head. The ball flies off it.', price: 600, racketModel: 'power', bonus: { power: 5, serve: 2, accuracy: -2 } },
   { id: 'racket-spin', kind: 'racket', label: 'Spin 98', blurb: 'Open strings that grab the ball. Earned, not bought.', price: 0, racketModel: 'spin', bonus: { forehand: 3, backhand: 2, consistency: 2 }, unlock: { kind: 'wins', n: 5 } },
+  { id: 'racket-volt', kind: 'racket', label: 'Volt Surge 102', blurb: 'Your first sponsor racket. Big sweet spot, extra pop.', price: 0, racketModel: 'power', bonus: { power: 3, forehand: 2, serve: 1 }, storyHint: 'Story: choose Volt in “First Offers”' },
   { id: 'racket-tour', kind: 'racket', label: 'Tour Pro 97', blurb: 'What the best players use. Rewards clean timing.', price: 2500, racketModel: 'tour', bonus: { accuracy: 3, power: 3, reflexes: 2, volley: 2 } },
 
   { id: 'outfit-starter', kind: 'outfit', label: 'Starter whites', blurb: 'Plain, clean, ready to work.', price: 0, outfit: { color: '#f4f7fa', shirtDesign: 'plain', shorts: '#f4f7fa', shoes: '#f4f7fa', socks: '#f4f7fa', jacket: '' } },
@@ -124,6 +127,10 @@ export const ITEMS: Item[] = [
   { id: 'outfit-midnight', kind: 'outfit', label: 'Midnight Pro', blurb: 'All black with a gold trim. For night sessions.', price: 0, unlock: { kind: 'wins', n: 15 }, outfit: { color: '#1c2230', shirtDesign: 'sash', shirtAccent: '#f0b429', shorts: '#1c2230', shoes: '#1c2230', socks: '#1c2230', jacket: '#1c2230' } },
   { id: 'outfit-sunrise', kind: 'outfit', label: 'Sunrise Tour', blurb: 'Bright and bold. Hard to miss on court.', price: 400, outfit: { color: '#ff8a1f', shirtDesign: 'stripes', shirtAccent: '#f4f7fa', shorts: '#1c2230', shoes: '#ff8a1f', socks: '#f4f7fa' } },
   { id: 'outfit-champion', kind: 'outfit', label: 'Champion’s whites', blurb: 'Tournament whites with a crest. Earned by winning a title.', price: 0, unlock: { kind: 'tournaments', n: 1 }, outfit: { color: '#f4f7fa', shirtDesign: 'star', shirtAccent: '#f0b429', shorts: '#f4f7fa', shoes: '#f4f7fa', socks: '#f4f7fa', jacket: '#f4f7fa', accessory: 'headband' } },
+  { id: 'outfit-northline', kind: 'outfit', label: 'Northline Harbour kit', blurb: 'Your first sponsor kit. Navy and white, sharp lines.', price: 0, storyHint: 'Story: choose Northline in “First Offers”', outfit: { color: '#24365c', shirtDesign: 'stripes', shirtAccent: '#f4f7fa', shorts: '#f4f7fa', shoes: '#f4f7fa', socks: '#24365c', jacket: '' } },
+  { id: 'outfit-lumiere', kind: 'outfit', label: 'Lumière Lawn', blurb: 'Garden green and white, for the Lumière champion.', price: 0, storyHint: 'Story: win the Lumière Grass Championship', outfit: { color: '#37b46b', shirtDesign: 'sash', shirtAccent: '#f4f7fa', shorts: '#f4f7fa', shoes: '#f4f7fa', socks: '#37b46b', jacket: '' } },
+  { id: 'outfit-harbour', kind: 'outfit', label: 'Harbour Lights', blurb: 'Teal and gold, for the Harbour Masters champion.', price: 0, storyHint: 'Story: win the Harbour Masters', outfit: { color: '#14b8b0', shirtDesign: 'hoops', shirtAccent: '#f0b429', shorts: '#1c2230', shoes: '#14b8b0', socks: '#f4f7fa', jacket: '' } },
+  { id: 'outfit-crown', kind: 'outfit', label: 'The Crown', blurb: 'Royal purple and gold. Only one player each year wears it.', price: 0, storyHint: 'Story: win the Crown Championship', outfit: { color: '#9b51e0', shirtDesign: 'star', shirtAccent: '#f0b429', shorts: '#1c2230', shoes: '#f0b429', socks: '#f4f7fa', jacket: '#1c2230', accessory: 'headband' } },
 ];
 
 export function item(id: string): Item | undefined {
