@@ -316,14 +316,31 @@ the save shape is `WorldState` in `career/career.ts`.
   deliver it. `useCareer`'s `commit` runs `deliver` after every change, so
   nothing else has to remember to send anything.
 - Energy is gentle by design: nothing may be locked behind it.
-- `worldRank` follows the story's own claims (top ten after Sydney, number one
-  after beating Zara). Phase 5's tour should replace it, keeping those.
 - `ui/world/places.ts` — names, map positions, and who you meet where.
 - `ui/world/CityMap.tsx` — the map is drawn in code; the town is seeded, so it
   is the same every time.
 - `ui/story/StageActor.tsx` is shared by cutscenes and places.
 - React effects that call `scrollIntoView` need braces: newer browsers return a
   promise from it, which React would take for a clean-up function and crash.
+
+## Phase 5: the tour
+
+Rules in `tour/tour.ts`, tested by `test/tour.check.ts`; the save shape is
+`TourState` in `career/career.ts`. Draws and other players' results are seeded
+by the week, so reloading changes nothing.
+
+- `tour/events.ts` — the eight-week season, and what each level is worth.
+- `tour/sponsors.ts` — brands and contracts. A finished contract sets the flag
+  `deal-<id>`, which also triggers the brand's message on the phone.
+- Rankings are points on a curve (`pointsFor`), with unseen players filling the
+  gaps between the ones we know. Points fade 4% a week. If you change the fade
+  or an event's points, change both, and read the simulated careers that
+  `check:tour` prints: always losing must not keep you near the top.
+- Story results are credited once each (`MILESTONES`), so the ranking agrees
+  with the script. Number one can only be won in the story's match with Zara,
+  and is kept until the story ends; after that it is open to anyone.
+- `useCareer`'s `settle` runs after every change: ranking credits, sponsor
+  bonuses, then messages.
 
 ## Venue maps
 

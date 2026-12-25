@@ -11,6 +11,7 @@ import { playUiClick } from '../../audio/sfx';
 import { BOND_MAX, bondLabel, storyCharacter } from '../../story/characters';
 import { bondOf, currentMainMission, fillText } from '../../story/story';
 import { ACCOUNTS, POSTS } from '../../world/phone';
+import { ENTRY_DAYS, LEVELS, eventsInWeek } from '../../tour/events';
 import { WEEKDAYS, isShowdownDay, messageById, unreadCount, weekOf, weekday } from '../../world/world';
 import { Rankings } from './Rankings';
 import { CITY_NAME, PLACE_NAME } from './places';
@@ -193,7 +194,7 @@ function Calendar(props: { career: Career }): React.ReactElement {
           </span>
         ))}
         {Array.from({ length: 21 }, (_, i) => first + i).map((d) => (
-          <span key={d} className={`wd-cal-day ${d < day ? 'is-past' : ''} ${d === day ? 'is-today' : ''} ${isShowdownDay(d) ? 'is-show' : ''}`}>
+          <span key={d} className={`wd-cal-day ${d < day ? 'is-past' : ''} ${d === day ? 'is-today' : ''} ${isShowdownDay(d) ? 'is-show' : ''} ${ENTRY_DAYS.includes(((d - 1) % 7) + 1) ? 'is-tour' : ''}`}>
             {d}
             {isShowdownDay(d) && <small>{d === showdownDay ? 'Played' : 'Showdown'}</small>}
           </span>
@@ -208,6 +209,17 @@ function Calendar(props: { career: Career }): React.ReactElement {
             <strong>Next in the story</strong> {next.title}, at {PLACE_NAME[city][next.location]}. It waits for you.
           </li>
         )}
+        {[0, 1, 2].map((i) => {
+          const w = weekOf(day) + i;
+          return (
+            <li key={w}>
+              <strong>{i === 0 ? 'Tournaments this week' : `Week ${w}`}</strong>
+              {eventsInWeek(w)
+                .map((e) => `${e.name} (${LEVELS[e.level].label}, ${CITY_NAME[e.city]})`)
+                .join(' and ')}
+            </li>
+          );
+        })}
         <li>
           <strong>Sunday Showdown</strong> Every Sunday at the stadium, for double prize money.
         </li>

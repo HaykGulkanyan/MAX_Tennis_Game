@@ -13,7 +13,6 @@ import { PLAYSTYLE_INFO, nationality } from '../../career/catalog';
 import { useCareer } from '../../career/useCareer';
 import { chapterInfo, mission } from '../../story/missions';
 import { currentMainMission, isStoryComplete, openSideMissions } from '../../story/story';
-import type { Location } from '../../story/types';
 import { unreadCount } from '../../world/world';
 import { playUiClick } from '../../audio/sfx';
 import { Portrait } from '../portraits';
@@ -49,7 +48,7 @@ function StoryBanner(props: { career: Career; onStory: () => void }): React.Reac
 }
 
 export function CareerHub(props: {
-  onPlay: (opponentId: string, kind: 'free' | 'showdown') => void;
+  onPlay: (opponentId: string, kind: 'free' | 'showdown' | 'tour') => void;
   onMission: (id: string) => void;
   onStory: () => void;
   onCollection: () => void;
@@ -60,7 +59,8 @@ export function CareerHub(props: {
   const saved = useCareer((s) => s.saved);
   const loadStatus = useCareer((s) => s.loadStatus);
   const remove = useCareer((s) => s.remove);
-  const [place, setPlace] = useState<Location | null>(null);
+  const place = useCareer((s) => s.place);
+  const setPlace = useCareer((s) => s.setPlace);
   const [phone, setPhone] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   if (!career) return null;

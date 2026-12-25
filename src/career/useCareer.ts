@@ -30,9 +30,12 @@ import type { MissionSummary, StoryStep } from '../story/story';
 import type { Effects } from '../story/types';
 import { MATCH_ENERGY, afterFreeMatch, deliver, readThread, reply, rest, spendEnergy, train, travel } from '../world/world';
 import type { TrainingGain } from '../world/world';
+import { enterEvent, recordTourMatch, settleTour, sign, sponsorNews, withdraw } from '../tour/tour';
+import type { Contract } from '../tour/sponsors';
+import type { Location } from '../story/types';
 import type { Venue } from '../game/venues';
 
-export type MatchKind = 'free' | 'showdown' | 'story';
+export type MatchKind = 'free' | 'showdown' | 'tour' | 'story';
 
 export type CareerState = {
   career: Career | null;
@@ -46,7 +49,11 @@ export type CareerState = {
   lastResult: MatchResult | null;
   /** Roster id of the opponent picked for the next career match. */
   opponentId: string | null;
-  /** The match being played: a free one, the Sunday Showdown, or a story mission's. */
+  /** Sponsor contracts completed by the match just played. */
+  lastDeals: Contract[];
+  /** Where you are on the city map; null for the map itself. */
+  place: Location | null;
+  /** The match being played: a free one, the Sunday Showdown, a tour tournament's, or a story mission's. */
   matchKind: MatchKind;
   /** The story part of the last rewards, if they came from a mission. */
   lastMission: MissionSummary | null;
@@ -77,19 +84,26 @@ export type CareerState = {
   rest: () => void;
   travel: (city: Venue) => void;
   /** Finish a training drill; quality 0-1. */
-  train: (drillId: string, quality: number) => { gains: TrainingGain[]; tired: boolean };
+  train: (drillId: string, quality: number, coach: boolean) => { gains: TrainingGain[]; tired: boolean };
   readThread: (from: string) => void;
   reply: (messageId: string, choice: number) => void;
+  setPlace: (place: Location | null) => void;
+  enterEvent: (eventId: string) => void;
+  withdraw: () => void;
+  sign: (contractId: string) => void;
 };
 
 const saves = new SaveManager();
+
+/** What follows from any change: ranking credits, sponsor bonuses, then the news about them. */
+const settle = (career: Career) => deliver(settleTour(career));
 
 export const useCareer = create<CareerState>((set, get) => {
   /** Apply a change and save it. Unchanged careers are not rewritten. */
   const commit = (changed: Career) => {
     if (changed === get().career) return;
     // Whatever changed, the phone may have something to say about it.
-    const next = deliver(changed);
+    const next = settle(changed);
     set({ career: next, saved: saves.save(next) });
   };
 
@@ -100,6 +114,8 @@ export const useCareer = create<CareerState>((set, get) => {
     lastRewards: null,
     lastResult: null,
     opponentId: null,
+    lastDeals: [],
+    place: null,
     matchKind: 'free',
     lastMission: null,
     storyStep: null,
@@ -109,11 +125,11 @@ export const useCareer = create<CareerState>((set, get) => {
       set({
         loadStatus: result.status,
         // A save from before the phone existed catches up on its messages.
-        career: result.status === 'ok' || result.status === 'recovered' ? deliver(result.career) : null,
+        career: result.status === 'ok' || result.status === 'recovered' ? settle(result.career) : null,
       });
     },
     create: (input) => {
-      const career = deliver(newCareer(input));
+      const career = settle(newCareer(input));
       set({
         career,
         saved: saves.save(career),
@@ -121,7 +137,9 @@ export const useCareer = create<CareerState>((set, get) => {
         lastRewards: null,
         lastResult: null,
         lastMission: null,
+        lastDeals: [],
         storyStep: null,
+        place: null,
       });
       return career;
     },
@@ -134,7 +152,9 @@ export const useCareer = create<CareerState>((set, get) => {
         lastResult: null,
         opponentId: null,
         lastMission: null,
+        lastDeals: [],
         storyStep: null,
+        place: null,
       });
     },
     upgrade: (key) => {
@@ -164,21 +184,33 @@ export const useCareer = create<CareerState>((set, get) => {
     recordMatch: (result) => {
       const c = get().career;
       if (!c) return null;
-      if (get().matchKind === 'story') {
-        const story = recordStoryMatch(c, result);
-        if (story) {
-          commit(spendEnergy(story.career, MATCH_ENERGY));
-          set({ lastRewards: story.rewards, lastResult: result, lastMission: story.summary, storyStep: story.step });
-          return story.rewards;
-        }
+      /** Save it, and add what sponsors paid for it to the rewards. */
+      const finish = (career: Career, rewards: Rewards): Rewards => {
+        commit(career);
+        const news = sponsorNews(c, get().career ?? career);
+        set({ lastDeals: news.contracts });
+        return news.unlocks.length ? { ...rewards, unlocks: [...rewards.unlocks, ...news.unlocks] } : rewards;
+      };
+      const { matchKind } = get();
+      const story = matchKind === 'story' ? recordStoryMatch(c, result) : null;
+      if (story) {
+        const total = finish(spendEnergy(story.career, MATCH_ENERGY), story.rewards);
+        set({ lastRewards: total, lastResult: result, lastMission: story.summary, storyStep: story.step });
+        return total;
+      }
+      const tour = matchKind === 'tour' ? recordTourMatch(c, result) : null;
+      if (tour) {
+        const total = finish(spendEnergy(tour.career, MATCH_ENERGY), tour.rewards);
+        set({ lastRewards: total, lastResult: result, lastMission: tour.summary, storyStep: null });
+        return total;
       }
       const played = applyMatchResult(c, result);
-      const { career, rewards } = afterFreeMatch(played.career, result, played.rewards, get().matchKind === 'showdown');
-      commit(career);
-      set({ lastRewards: rewards, lastResult: result, lastMission: null, storyStep: null });
-      return rewards;
+      const { career, rewards } = afterFreeMatch(played.career, result, played.rewards, matchKind === 'showdown');
+      const total = finish(career, rewards);
+      set({ lastRewards: total, lastResult: result, lastMission: null, storyStep: null });
+      return total;
     },
-    clearRewards: () => set({ lastRewards: null, lastResult: null, lastMission: null }),
+    clearRewards: () => set({ lastRewards: null, lastResult: null, lastMission: null, lastDeals: [] }),
     beginMission: (id) => {
       const c = get().career;
       if (!c) return false;
@@ -214,10 +246,10 @@ export const useCareer = create<CareerState>((set, get) => {
       const c = get().career;
       if (c) commit(travel(c, city));
     },
-    train: (drillId, quality) => {
+    train: (drillId, quality, coach) => {
       const c = get().career;
       if (!c) return { gains: [], tired: false };
-      const { career, gains, tired } = train(c, drillId, quality);
+      const { career, gains, tired } = train(c, drillId, quality, coach);
       commit(career);
       return { gains, tired };
     },
@@ -228,6 +260,19 @@ export const useCareer = create<CareerState>((set, get) => {
     reply: (messageId, choice) => {
       const c = get().career;
       if (c) commit(reply(c, messageId, choice));
+    },
+    setPlace: (place) => set({ place }),
+    enterEvent: (eventId) => {
+      const c = get().career;
+      if (c) commit(enterEvent(c, eventId));
+    },
+    withdraw: () => {
+      const c = get().career;
+      if (c) commit(withdraw(c));
+    },
+    sign: (contractId) => {
+      const c = get().career;
+      if (c) commit(sign(c, contractId));
     },
   };
 });

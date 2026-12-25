@@ -112,12 +112,22 @@ the story, and a **city map** with six places to walk into:
 - **Training courts:** ten drills, each a short timing game that raises two
   attributes; also where you spend development points.
 - **Sports store:** buy rackets (which change your attributes) and outfits.
-- **Tennis center:** world rankings, achievements and your player collection.
-- **Stadium:** story tournaments, and the Sunday Showdown: one match a week
-  for double prize money.
+- **Tennis center:** world rankings, sponsors, your tournament history,
+  achievements and player collection.
+- **Stadium:** tour tournaments, story tournaments, and the Sunday Showdown:
+  one match a week for double prize money.
 
 Story missions show up on the map where they happen. Paris opens in chapter 4
 and Sydney in chapter 5; free matches are played in the city you are in.
+
+**The tour** opens after the Summer Cup in the story. Every week has a
+Challenger anyone can enter and one bigger event (Tour, Masters or Major) that
+needs a ranking. Enter from Wednesday to Saturday; your rounds then wait for
+you. Finals are best of three. Results earn ranking points, which fade a little
+each week, while the other players compete for the same places.
+
+**Sponsors** (from chapter 2) offer contracts: a signing fee, weekly pay, and a
+bonus or exclusive gear for reaching a goal. Missing the goal costs nothing.
 
 **Days and energy.** Matches and drills use energy; sleeping gives it back.
 Being tired only makes drills less effective. It never stops you playing, and
@@ -221,6 +231,7 @@ npm run check        # everything: rules, network guest, career, full AI matches
 npm run check:sim    # the rules engine
 npm run check:story  # story script and rules: plays the whole story many ways
 npm run check:world  # days, energy, training, travel, phone and rankings
+npm run check:tour   # tournaments, rankings and sponsors, with two-year careers
 npm run check:career # career rules: XP, levels, unlocks, shop, save and recovery
 npm run check:match  # whole AI-vs-AI matches on every surface and format
 ```

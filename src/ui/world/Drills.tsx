@@ -10,7 +10,7 @@ import type { Career } from '../../career/career';
 import { ATTRIBUTE_CAP } from '../../career/career';
 import { useCareer } from '../../career/useCareer';
 import { playUiClick } from '../../audio/sfx';
-import { DRILLS, TRAINING_ENERGY } from '../../world/world';
+import { COACH_PRICE, DRILLS, TRAINING_ENERGY } from '../../world/world';
 import type { Drill, TrainingGain } from '../../world/world';
 import { ATTRIBUTE_LABELS } from '../career/labels';
 
@@ -97,13 +97,16 @@ export function Drills(props: { career: Career }): React.ReactElement {
   const { career } = props;
   const train = useCareer((s) => s.train);
   const [drill, setDrill] = useState<Drill | null>(null);
+  const [wantCoach, setCoach] = useState(false);
+  const affordable = career.money >= COACH_PRICE;
+  const coach = wantCoach && affordable;
   const [result, setResult] = useState<{ drill: Drill; gains: TrainingGain[]; tired: boolean } | null>(null);
   const tired = career.world.energy < TRAINING_ENERGY;
 
   const finish = useRef<(q: number) => void>(() => {});
   finish.current = (q) => {
     if (!drill) return;
-    setResult({ drill, ...train(drill.id, q) });
+    setResult({ drill, ...train(drill.id, q, coach) });
     setDrill(null);
   };
   const [done] = useState(() => (q: number) => finish.current(q));
@@ -131,6 +134,10 @@ export function Drills(props: { career: Career }): React.ReactElement {
           {result.tired && ' (tired)'}
         </div>
       )}
+      <label className="wd-coach">
+        <input type="checkbox" checked={coach} disabled={!affordable} onChange={(e) => setCoach(e.target.checked)} />
+        Private coach: {COACH_PRICE} credits a drill, for 60% more progress
+      </label>
       <div className="wd-drills">
         {DRILLS.map((d) => (
           <article key={d.id} className="wd-drill-card">

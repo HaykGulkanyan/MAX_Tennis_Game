@@ -24,7 +24,7 @@ export const PLACE_NAME: Record<Venue, Record<Location, string>> = {
 export const PLACE_BLURB: Record<Location, string> = {
   home: 'Sleep, and change your outfit',
   academy: 'Practice matches',
-  center: 'Rankings, records and collection',
+  center: 'Rankings, sponsors and records',
   store: 'Rackets and outfits',
   stadium: 'Tournaments and the Sunday Showdown',
   training: 'Drills that raise your attributes',

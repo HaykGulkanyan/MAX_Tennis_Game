@@ -93,7 +93,35 @@ export type Career = {
   history: MatchLog[];
   story: StoryState;
   world: WorldState;
+  tour: TourState;
 };
+
+/** The professional tour: the rules live in tour/tour.ts, the save shape here. */
+export type TourState = {
+  /** Ranking points of the other players; one not listed still has their starting points. */
+  points: Record<string, number>;
+  /** Yours. 0 is unranked. */
+  mine: number;
+  /** Rankings a week ago, to show who moved. */
+  lastRanks: Record<string, number>;
+  /** Story results already counted in the ranking. */
+  credited: string[];
+  /** The tournament you are in. The draw starts with 'you'. */
+  active: { eventId: string; week: number; draw: string[]; round: number } | null;
+  /** Events entered, as "event@week". */
+  entered: string[];
+  history: TourLog[];
+  /** Signed sponsor contracts: since which week, and the count their goal started from. */
+  contracts: { id: string; week: number; from: number }[];
+  /** Contracts whose signing fee has been paid. */
+  fees: string[];
+};
+
+export type TourLog = { eventId: string; week: number; result: string; champion: string; points: number; money: number };
+
+export function emptyTour(): TourState {
+  return { points: {}, mine: 0, lastRanks: {}, credited: [], active: null, entered: [], history: [], contracts: [], fees: [] };
+}
 
 /** Life between matches: the rules live in world/world.ts, the save shape here. */
 export type WorldState = {
@@ -207,6 +235,7 @@ export function newCareer(input: NewCareerInput, now = new Date()): Career {
     history: [],
     story: emptyStory(),
     world: emptyWorld(),
+    tour: emptyTour(),
   };
   // Starting players and starter items.
   return applyUnlocks(career).career;
@@ -350,6 +379,42 @@ export function sanitizeWorld(raw: unknown): WorldState {
   };
 }
 
+export function sanitizeTour(raw: unknown): TourState {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const objects = (list: unknown, max: number) =>
+    (Array.isArray(list) ? list.slice(-max) : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x));
+  const a = objects([r.active], 1)[0];
+  const draw = a ? stringList(a.draw, (id) => id === 'you' || !!rosterPlayer(id)) : [];
+  // A draw is only playable whole: you first, and four or eight players.
+  const playable = a && typeof a.eventId === 'string' && draw[0] === 'you' && (draw.length === 4 || draw.length === 8);
+  return {
+    points: numberMap(r.points, 0.1, 1e6),
+    mine: typeof r.mine === 'number' && Number.isFinite(r.mine) ? Math.max(0, Math.min(1e6, r.mine)) : 0,
+    lastRanks: numberMap(r.lastRanks, 1, 1e5),
+    credited: stringList(r.credited).slice(0, 100),
+    active: playable
+      ? { eventId: a.eventId as string, week: clampInt(a.week, 1, 1e6, 1), draw, round: clampInt(a.round, 0, Math.log2(draw.length) - 1, 0) }
+      : null,
+    entered: stringList(r.entered).slice(-60),
+    history: objects(r.history, 60).flatMap((h) =>
+      typeof h.eventId === 'string' && typeof h.result === 'string'
+        ? [{
+            eventId: h.eventId,
+            week: clampInt(h.week, 1, 1e6, 1),
+            result: h.result.slice(0, 30),
+            champion: typeof h.champion === 'string' ? h.champion.slice(0, 40) : '',
+            points: typeof h.points === 'number' && Number.isFinite(h.points) ? h.points : 0,
+            money: clampInt(h.money, 0, 1e7, 0),
+          }]
+        : [],
+    ),
+    contracts: objects(r.contracts, 2).flatMap((c) =>
+      typeof c.id === 'string' ? [{ id: c.id, week: clampInt(c.week, 1, 1e6, 1), from: clampInt(c.from, 0, 1e7, 0) }] : [],
+    ),
+    fees: stringList(r.fees).slice(0, 100),
+  };
+}
+
 /**
  * Accept a career from storage. Returns null only when there is nothing
  * recognisable at all; anything else is repaired field by field.
@@ -388,6 +453,7 @@ export function sanitizeCareer(raw: unknown): Career | null {
     history: sanitizeHistory(r.history),
     story: sanitizeStory(r.story),
     world: sanitizeWorld(r.world),
+    tour: sanitizeTour(r.tour),
   };
   // The racket shown is always the racket equipped.
   career.avatar.racketModel = item(equipped)?.racketModel ?? 'club';

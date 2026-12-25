@@ -13,6 +13,7 @@ import { item } from '../../career/catalog';
 import { TIER_INFO, fullName, rosterPlayer } from '../../career/roster';
 import { useCareer } from '../../career/useCareer';
 import type { MissionSummary } from '../../story/story';
+import { BRANDS } from '../../tour/sponsors';
 import { playCrowdCheer, playUiClick } from '../../audio/sfx';
 import { Portrait } from '../portraits';
 
@@ -73,7 +74,8 @@ function MissionPanel(props: { summary: MissionSummary }): React.ReactElement | 
     <div className={`rw-mission is-${m.stage}`}>
       {m.stage === 'advance' && <p className="rw-mission-head">Through to the {m.nextLabel?.toLowerCase() || 'next round'}!</p>}
       {m.stage === 'success' && m.objectives.length > 0 && <p className="rw-mission-head">Mission complete · {m.title}</p>}
-      {m.stage === 'failure' && <p className="rw-mission-head">Mission not completed · {m.title}</p>}
+      {m.tour && m.stage === 'failure' && <p className="rw-mission-head">Your {m.title} is over</p>}
+      {m.stage === 'failure' && !m.tour && <p className="rw-mission-head">Mission not completed · {m.title}</p>}
       {m.titleWon && <p className="rw-title-won">🏆 {m.titleWon} champion</p>}
       {m.stage !== 'advance' && m.objectives.length > 0 && (
         <ul className="rw-objectives">
@@ -89,7 +91,13 @@ function MissionPanel(props: { summary: MissionSummary }): React.ReactElement | 
           Mission reward: +{m.xp} XP{m.money > 0 ? ` · +${m.money.toLocaleString()} cr` : ''} (included in the total)
         </p>
       )}
-      {m.stage === 'failure' && (
+      {m.tour && (
+        <p className="cr-muted cr-small">
+          +{m.tour.points} ranking points · +{m.money.toLocaleString()} cr prize money
+          {m.tour.champion && ` · ${m.tour.champion} went on to win it`}
+        </p>
+      )}
+      {m.stage === 'failure' && !m.tour && (
         <p className="cr-muted cr-small">The story goes on. You can try this mission again from the story screen.</p>
       )}
       {m.chapterComplete && <p className="rw-chapter">Chapter {m.chapterComplete} complete</p>}
@@ -101,6 +109,7 @@ export function RewardsScreen(props: { onContinue: () => void; onCollection: () 
   const rewards = useCareer((s) => s.lastRewards);
   const result = useCareer((s) => s.lastResult);
   const mission = useCareer((s) => s.lastMission);
+  const deals = useCareer((s) => s.lastDeals);
   /** Which XP segment is animating: one per level the match passed through. */
   const [segment, setSegment] = useState(0);
   const [revealed, setRevealed] = useState(0);
@@ -159,6 +168,14 @@ export function RewardsScreen(props: { onContinue: () => void; onCollection: () 
           <p className="rw-result is-win">{mission?.title}</p>
         )}
         {mission && <MissionPanel summary={mission} />}
+        {deals.map((d) => (
+          <div key={d.id} className="rw-mission is-success">
+            <p className="rw-mission-head">
+              {BRANDS[d.brand].name} goal reached · {d.title}
+            </p>
+            <p className="cr-muted cr-small">Sponsor bonus: +{d.bonus.toLocaleString()} cr, paid on top of your prize money</p>
+          </div>
+        ))}
         {result && !result.won && mission?.stage !== 'success' && (
           <p className="rw-encourage">Every loss teaches something. You still earned XP from this one.</p>
         )}

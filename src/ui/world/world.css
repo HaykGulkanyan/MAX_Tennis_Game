@@ -124,6 +124,7 @@
 .wd-cal-day { display: flex; flex-direction: column; align-items: center; min-height: 46px; padding-top: 6px; background: #14203a; font-weight: 700; font-size: 14px; }
 .wd-cal-day small { font-size: 9px; font-weight: 700; }
 .wd-cal-day.is-past { opacity: 0.45; }
+.wd-cal-day.is-tour { box-shadow: inset 0 -4px #1f5fd6; }
 .wd-cal-day.is-show { background: #5c4312; }
 .wd-cal-day.is-today { outline: 2px solid var(--cr-lime); }
 .wd-agenda li { padding: 10px 0; border-bottom: 1px solid var(--cr-line); color: var(--cr-soft); }

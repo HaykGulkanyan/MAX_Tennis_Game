@@ -19,6 +19,8 @@ import { StageActor } from '../story/StageActor';
 import type { Actor } from '../story/StageActor';
 import { MissionCard } from '../story/StoryScreen';
 import { SetPiece } from '../story/sets';
+import { Sponsors } from '../tour/Sponsors';
+import { TournamentHistory, Tournaments } from '../tour/Tournaments';
 import { Drills } from './Drills';
 import { Rankings } from './Rankings';
 import { PLACE_BLURB, PLACE_NAME, missionsAt, placeSet, whoIsHere } from './places';
@@ -107,14 +109,14 @@ function Tabs<T extends string>(props: { tabs: readonly T[]; tab: T; onTab: (t: 
   );
 }
 
-const CENTER_TABS = ['Rankings', 'Achievements'] as const;
+const CENTER_TABS = ['Rankings', 'Sponsors', 'Tournaments', 'Achievements'] as const;
 const TRAINING_TABS = ['Drills', 'Development points'] as const;
 
 export function Place(props: {
   place: Location;
   career: Career;
   onLeave: () => void;
-  onPlay: (opponentId: string, kind: 'free' | 'showdown') => void;
+  onPlay: (opponentId: string, kind: 'free' | 'showdown' | 'tour') => void;
   onMission: (id: string) => void;
   onCollection: () => void;
 }): React.ReactElement {
@@ -181,7 +183,14 @@ export function Place(props: {
             <p className="cr-note">A match uses {MATCH_ENERGY} energy. You can always play, even when you have none left.</p>
           </>
         )}
-        {place === 'stadium' && <Showdown career={career} onPlay={props.onPlay} />}
+        {place === 'stadium' && (
+          <>
+            <Tournaments career={career} onPlay={props.onPlay} />
+            <div className="wd-gap-top">
+              <Showdown career={career} onPlay={props.onPlay} />
+            </div>
+          </>
+        )}
         {place === 'training' && (
           <>
             <Tabs tabs={TRAINING_TABS} tab={training} onTab={setTraining} />
@@ -191,7 +200,10 @@ export function Place(props: {
         {place === 'center' && (
           <>
             <Tabs tabs={CENTER_TABS} tab={center} onTab={setCenter} />
-            {center === 'Rankings' ? <Rankings career={career} /> : <Achievements career={career} />}
+            {center === 'Rankings' && <Rankings career={career} />}
+            {center === 'Sponsors' && <Sponsors career={career} />}
+            {center === 'Tournaments' && <TournamentHistory career={career} />}
+            {center === 'Achievements' && <Achievements career={career} />}
             <button type="button" className="cr-btn cr-btn-ghost wd-gap-top" onClick={props.onCollection}>
               Player collection{career.newPlayers.length > 0 && ` · ${career.newPlayers.length} new`}
             </button>

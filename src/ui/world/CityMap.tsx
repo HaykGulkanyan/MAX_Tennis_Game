@@ -13,6 +13,8 @@ import { VENUES } from '../../game/venues';
 import type { Venue } from '../../game/venues';
 import type { Location } from '../../story/types';
 import { CITY_CHAPTER, cityOpen, showdownOpen, weekOf, weekday } from '../../world/world';
+import { eventsInWeek } from '../../tour/events';
+import { entryState } from '../../tour/tour';
 import { CITY_NAME, PLACES, PLACE_AT, PLACE_BLURB, PLACE_NAME, missionsAt } from './places';
 
 type Look = { sky: [string, string]; far: string; ground: string; park: string; water: string; road: string; walls: string[]; roof: string; court: string };
@@ -325,6 +327,9 @@ export function CityMap(props: { career: Career; onEnter: (place: Location) => v
             const here = missionsAt(career, p);
             const main = here.find((m) => m.kind === 'main');
             const showdown = p === 'stadium' && showdownOpen(career);
+            const tour =
+              p === 'stadium' &&
+              (career.tour.active !== null || eventsInWeek(weekOf(day)).some((e) => e.city === city && entryState(career, e, weekOf(day)) === 'open'));
             const [x, y] = PLACE_AT[p];
             return (
               <button
@@ -336,6 +341,7 @@ export function CityMap(props: { career: Career; onEnter: (place: Location) => v
               >
                 <span className="wd-pins">
                   {main && <span className="wd-pin is-main">Story</span>}
+                  {tour && <span className="wd-pin is-gold">{career.tour.active ? 'Your next round' : 'Tournament'}</span>}
                   {showdown && <span className="wd-pin is-gold">Showdown</span>}
                   {here.length > (main ? 1 : 0) && <span className="wd-pin">{here.length - (main ? 1 : 0)} side</span>}
                 </span>

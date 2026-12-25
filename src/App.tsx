@@ -77,8 +77,10 @@ import { StoryScreen } from './ui/story/StoryScreen';
 import './ui/career/career.css';
 import './ui/story/story.css';
 import './ui/world/world.css';
+import './ui/tour/tour.css';
 import { mission as storyMission } from './story/missions';
 import { activeRound } from './story/story';
+import { activeEvent } from './tour/tour';
 import type { Effects } from './story/types';
 import { useCareer } from './career/useCareer';
 import { displayName as careerName, effectiveAttributes } from './career/career';
@@ -567,7 +569,7 @@ export default function App() {
       { name: career.identity.nickname || careerName(career), color: career.color, avatar: career.avatar },
       { name: fullName(opponent), color: opponent.color, avatar: opponent.avatar },
     ]);
-    const config = careerMatchConfig([effectiveAttributes(career), { ...opponent.attributes }], story?.round.format);
+    const config = careerMatchConfig([effectiveAttributes(career), { ...opponent.attributes }], story?.round.format ?? (matchKind === 'tour' ? activeEvent(career)?.format : undefined));
     buildEngine('authority', 0, (snapshot, s) => ai(snapshot, s), undefined, undefined, config);
     setMode('career');
     setScreen('playing');
@@ -1118,6 +1120,10 @@ export default function App() {
     const { storyStep, lastMission, clearRewards, clearStoryStep } = useCareer.getState();
     clearRewards();
     if (!lastMission) {
+      setScreen('career');
+      return;
+    }
+    if (lastMission.missionId.startsWith('tour:')) {
       setScreen('career');
       return;
     }

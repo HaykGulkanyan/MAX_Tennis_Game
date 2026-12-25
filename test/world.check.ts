@@ -11,10 +11,11 @@ import { storyCharacter } from '../src/story/characters';
 import { MISSIONS, mission } from '../src/story/missions';
 import { bondOf, canPlay, currentMainMission, startMission } from '../src/story/story';
 import type { Cond } from '../src/story/types';
+import { CONTRACTS } from '../src/tour/sponsors';
 import { ACCOUNTS, MESSAGES, POSTS } from '../src/world/phone';
 import {
-  DRILLS, MATCH_ENERGY, afterFreeMatch, deliver, isShowdownDay, rankings, readThread, reply, rest, showdownOpen,
-  showdownOpponent, spendEnergy, train, travel, unreadCount, weekday, worldRank,
+  DRILLS, MATCH_ENERGY, afterFreeMatch, deliver, isShowdownDay, readThread, reply, rest, showdownOpen,
+  showdownOpponent, spendEnergy, train, travel, unreadCount, weekday,
 } from '../src/world/world';
 
 let failures = 0;
@@ -87,23 +88,8 @@ const before = bondOf(p, 'sam');
 p = reply(p, 'm-sam-tryout', 0);
 check('a reply changes the bond, once', bondOf(p, 'sam') === before + 1 && reply(p, 'm-sam-tryout', 1) === p && unreadCount(p) === 0);
 check('reading marks a thread read', unreadCount(readThread(deliver(withStory(fresh(), { completedMissions: ['c1-arrival'] })), 'sam')) === 0);
-const all = deliver(withStory(fresh(), { completedMissions: MISSIONS.map((m) => m.id), flags: { number1: 1 } }));
+const all = deliver(withStory(fresh(), { completedMissions: MISSIONS.map((m) => m.id), flags: Object.fromEntries(CONTRACTS.map((c) => [`deal-${c.id}`, 1])) }));
 check('every message can arrive', all.world.inbox.length === MESSAGES.length, all.world.inbox.length);
-
-// Rankings follow the story
-check('unranked before the first win', worldRank(fresh()) === null);
-const at = (done: string[], failed: string[] = [], flags = {}) => {
-  const base = withStory(fresh(), { completedMissions: done, failedMissions: failed, flags });
-  return { ...base, record: { ...base.record, wins: 20 } };
-};
-const main = MISSIONS.filter((m) => m.kind === 'main').map((m) => m.id);
-const upTo = (id: string) => main.slice(0, main.indexOf(id) + 1);
-check('winning in Sydney puts you in the top ten', (worldRank(at(upTo('c5-harbour'))) ?? 99) <= 10);
-check('losing that final: top fifteen', (worldRank(at(upTo('c5-harbour'), ['c5-harbour'])) ?? 99) <= 15);
-check('number one when the story says so', worldRank(at(main, [], { number1: 1 })) === 1);
-check('and only then', main.every((id) => (worldRank(at(upTo(id))) ?? 2) > 1));
-const table = rankings(at(main, [], { number1: 1 }));
-check('no two players share a rank', new Set(table.map((r) => r.rank)).size === table.length && table[0].you);
 
 // Saves
 const old = JSON.parse(JSON.stringify(fresh())) as Record<string, unknown>;

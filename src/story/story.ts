@@ -221,6 +221,8 @@ export type MissionSummary = {
   titleWon?: string;
   /** Set when this mission closed a chapter. */
   chapterComplete?: number;
+  /** Tour tournaments: ranking points earned, and who won it if you did not. */
+  tour?: { points: number; champion: string | null };
 };
 
 export type MissionDone = {

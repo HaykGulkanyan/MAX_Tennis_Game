@@ -10,12 +10,13 @@
 
 import { ATTRIBUTE_CAP, applyUnlocks, careerOverall, upgradeCost } from '../career/career';
 import type { Career, MatchResult, Rewards, WorldState } from '../career/career';
-import { ROSTER_PLAYERS, overall, rosterPlayer } from '../career/roster';
+import { ROSTER_PLAYERS, overall } from '../career/roster';
 import type { AttributeKey } from '../game/rules';
 import { VENUES } from '../game/venues';
 import type { Venue } from '../game/venues';
 import { SCENES } from '../story/scenes';
 import { applyEffects, checkAll, storyView } from '../story/story';
+import { freeWinPoints, tourWeek } from '../tour/tour';
 import { MESSAGES, POSTS } from './phone';
 import type { Message } from './phone';
 
@@ -24,6 +25,9 @@ export const MATCH_ENERGY = 25;
 export const TRAINING_ENERGY = 25;
 /** How much of its value training keeps when you are too tired for it. */
 export const TIRED_FACTOR = 0.4;
+/** A private coach for one drill: what it costs, and how much more it gives. */
+export const COACH_PRICE = 120;
+export const COACH_FACTOR = 1.6;
 
 const withWorld = (career: Career, world: Partial<WorldState>): Career => ({ ...career, world: { ...career.world, ...world } });
 
@@ -34,9 +38,11 @@ export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as con
 export const weekday = (day: number) => WEEKDAYS[(day - 1) % 7];
 export const weekOf = (day: number) => Math.ceil(day / 7);
 
-/** Sleep: a new day with full energy. */
+/** Sleep: a new day with full energy. On Mondays the tour moves on a week. */
 export function rest(career: Career): Career {
-  return withWorld(career, { day: career.world.day + 1, energy: MAX_ENERGY });
+  const next = withWorld(career, { day: career.world.day + 1, energy: MAX_ENERGY });
+  const week = weekOf(next.world.day);
+  return week > weekOf(career.world.day) ? tourWeek(next, week) : next;
 }
 
 export function spendEnergy(career: Career, amount: number): Career {
@@ -73,7 +79,7 @@ export function showdownOpponent(career: Career, day = career.world.day): string
 
 /** After a free match: energy used and, for the showdown, the prize paid twice. */
 export function afterFreeMatch(career: Career, result: MatchResult, rewards: Rewards, showdown: boolean): { career: Career; rewards: Rewards } {
-  const tired = spendEnergy(career, MATCH_ENERGY);
+  const tired = freeWinPoints(spendEnergy(career, MATCH_ENERGY), result);
   if (!showdown || !showdownOpen(career)) return { career: tired, rewards };
   const history = tired.history.map((h, i) => (i === tired.history.length - 1 && h.opponentId === result.opponentId ? { ...h, money: h.money * 2 } : h));
   return {
@@ -105,13 +111,15 @@ export type TrainingGain = { key: AttributeKey; from: number; progress: number; 
 /**
  * Finish a drill. `quality` is 0-1, from the timing game. Progress fills a
  * bar per attribute; a full bar raises it by one. Higher attributes need more.
+ * A coach costs credits and makes the drill worth more.
  */
-export function train(career: Career, drillId: string, quality: number): { career: Career; gains: TrainingGain[]; tired: boolean } {
+export function train(career: Career, drillId: string, quality: number, wantCoach = false): { career: Career; gains: TrainingGain[]; tired: boolean } {
   const drill = DRILLS.find((d) => d.id === drillId);
   if (!drill) return { career, gains: [], tired: false };
   const tired = career.world.energy < TRAINING_ENERGY;
   const q = Number.isFinite(quality) ? Math.max(0, Math.min(1, quality)) : 0;
-  const base = (16 + 28 * q) * (tired ? TIRED_FACTOR : 1);
+  const coach = wantCoach && career.money >= COACH_PRICE;
+  const base = (16 + 28 * q) * (tired ? TIRED_FACTOR : 1) * (coach ? COACH_FACTOR : 1);
   const attributes = { ...career.attributes };
   const training = { ...career.world.training };
   const gains = drill.trains.map((key, i): TrainingGain => {
@@ -127,7 +135,7 @@ export function train(career: Career, drillId: string, quality: number): { caree
     training[key] = Math.round(progress * 10) / 10;
     return { key, from, progress: training[key], raised };
   });
-  const next = spendEnergy(withWorld({ ...career, attributes }, { training }), TRAINING_ENERGY);
+  const next = spendEnergy(withWorld({ ...career, attributes, money: career.money - (coach ? COACH_PRICE : 0) }, { training }), TRAINING_ENERGY);
   return { career: applyUnlocks(next).career, gains, tired };
 }
 
@@ -170,44 +178,4 @@ export function reply(career: Career, id: string, choice: number): Career {
   if (!chosen || !got || got.reply !== null) return career;
   const next = chosen.effects ? applyEffects(career, [chosen.effects]) : career;
   return withWorld(next, { inbox: career.world.inbox.map((m) => (m.id === id ? { ...m, read: true, reply: choice } : m)) });
-}
-
-// --- Rankings ----------------------------------------------------------------------------------------------
-
-/** World rankings of the active players. Duval and Cruz are legends, off the list. */
-const RANKS: Record<string, number> = {
-  'zara-quinn': 1, 'celeste-moreau': 2, 'nikolai-varga': 3, 'hiro-nakamura': 4, 'viktor-holm': 6, 'lucas-ferreira': 9,
-  'amara-diallo': 12, 'ingrid-halvorsen': 16, 'aria-castellane': 21, 'mateo-silva': 31, 'hana-seo': 38, 'ezra-vale': 45,
-  'rafiq-haddad': 120, 'elin-sundqvist': 140, 'diego-fuentes': 165, 'jun-takeda': 190, 'sofia-marchetti': 230,
-  'leo-brandt': 610, 'pippa-lowe': 680, 'nia-okafor': 740, 'kai-moana': 800, 'tomas-reyes': 905,
-};
-
-/** Where each big event leaves you: [mission, if won, if lost]. Matches what the story says. */
-const MILESTONES: [string, number, number][] = [
-  ['c1-cup', 760, 980], ['c2-regional', 330, 520], ['c3-open', 130, 210], ['c4-qualifier', 95, 150],
-  ['c4-lumiere', 24, 48], ['c5-harbour', 10, 15],
-];
-
-/** Your world ranking, or null before your first win. */
-export function worldRank(career: Career): number | null {
-  if ((career.story.flags.number1 ?? 0) >= 1) return 1;
-  const { completedMissions: done, failedMissions: failed } = career.story;
-  if (career.record.wins === 0) return null;
-  let base = 1200;
-  for (const [id, won, lost] of MILESTONES) if (done.includes(id)) base = Math.min(base, failed.includes(id) ? lost : won);
-  if (done.includes('c6-crown') && !failed.includes('c6-crown')) base = 2;
-  // Every win helps a little, but only big events move you far.
-  return Math.max(2, Math.round(base * Math.max(0.7, 0.985 ** career.record.wins)));
-}
-
-export type RankRow = { id: string; name: string; rank: number; you: boolean };
-
-export function rankings(career: Career): RankRow[] {
-  const mine = worldRank(career);
-  const rows: RankRow[] = Object.entries(RANKS).map(([id, r]) => {
-    const p = rosterPlayer(id);
-    return { id, name: p ? `${p.firstName} ${p.lastName}` : id, rank: mine !== null && r >= mine ? r + 1 : r, you: false };
-  });
-  if (mine !== null) rows.push({ id: 'you', name: career.identity.nickname || career.identity.firstName, rank: mine, you: true });
-  return rows.sort((a, b) => a.rank - b.rank);
 }
