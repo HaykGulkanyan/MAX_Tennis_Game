@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
+import { PerformanceMonitor } from '@react-three/drei';
 import * as THREE from 'three';
 
 import { GameScene, initialCameraPosition, CAMERA_FOV } from './scene/GameScene';
@@ -374,6 +375,9 @@ export default function App() {
     // A moment's grace, so the click that skips is not also the first serve.
     window.setTimeout(() => engine?.setPaused(false), 200);
   }, []);
+  /** Pixels per point in a match, up to 1.5; lowered for good when frames run late. */
+  const [sharpness, setSharpness] = useState(() => (typeof window === 'undefined' ? 1 : Math.min(1.5, window.devicePixelRatio || 1)));
+  const lowerSharpness = useCallback(() => setSharpness((s) => Math.max(0.75, s - 0.25)), []);
   const endOpening = useCallback(() => useStore.getState().setOpening(false), []);
   const readWalkOn = useCallback(() => walkOn.t, []);
 
@@ -1251,6 +1255,7 @@ export default function App() {
         <Canvas
           key={sceneKey}
           shadows
+          dpr={sharpness}
           /*
            * r3f defaults to ACES filmic tone mapping, which is built for
            * photographic HDR content and noticeably crushes flat saturated
@@ -1261,6 +1266,8 @@ export default function App() {
           gl={{ toneMapping: THREE.NoToneMapping, antialias: true }}
           camera={{ fov: CAMERA_FOV, position: initialCameraPosition(side), near: 0.1, far: 700 }}
         >
+          {/* Slow graphics: draw fewer pixels rather than fewer frames. */}
+          <PerformanceMonitor bounds={() => [45, 58]} flipflops={2} onDecline={lowerSharpness} />
           <GameScene
             engine={engineRef.current}
             input={inputRef.current}

@@ -363,6 +363,19 @@ by the week, so reloading changes nothing.
   motion. Browser tests turn it off with `maxtennis.cinematics` = `off` in
   localStorage.
 
+## Phase 7: final QA
+
+- A match on a Retina screen ran at 30 frames a second on a Radeon Pro 555X.
+  The crowd was most of the triangles, so it now uses simpler shapes and
+  Lambert materials, and lowered arms are not drawn at all.
+- Matches render at up to 1.5 pixels per point (`sharpness` in `App.tsx`), and
+  `PerformanceMonitor` lowers that when frames run late.
+- In development, `window.__maxtennis` holds the store, the career and the
+  current match's engine. Swapping `engine.options.localInput` for a
+  `createAi(...)` lets the computer play a real match to its end in a test.
+- Measure speed only on a quiet machine: another game running, or the Mac
+  sleeping, gives false numbers.
+
 ## Venue maps
 
 The three venues are maps built **entirely by a script** in Blender, like the

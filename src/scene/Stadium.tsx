@@ -301,6 +301,8 @@ function Crowd({ seats }: { seats: Seat[] }): React.ReactElement {
     const headM = head.instanceMatrix.array as Float32Array
     const armM = arm.instanceMatrix.array as Float32Array
     const moveArms = mood > 0 || armsUp.current
+    // Lowered arms are hidden inside the bodies: skip drawing them at all.
+    arm.visible = moveArms
 
     for (let i = 0; i < people.length; i++) {
       const person = people[i]
@@ -341,24 +343,24 @@ function Crowd({ seats }: { seats: Seat[] }): React.ReactElement {
         args={[undefined, undefined, people.length]}
         frustumCulled={false}
       >
-        <capsuleGeometry args={[BODY_RADIUS, BODY_LENGTH, 3, 8]} />
-        <meshStandardMaterial roughness={0.9} metalness={0} />
+        <capsuleGeometry args={[BODY_RADIUS, BODY_LENGTH, 2, 8]} />
+        <meshLambertMaterial />
       </instancedMesh>
       <instancedMesh
         ref={heads}
         args={[undefined, undefined, people.length]}
         frustumCulled={false}
       >
-        <sphereGeometry args={[HEAD_RADIUS, 10, 8]} />
-        <meshStandardMaterial roughness={0.8} metalness={0} />
+        <sphereGeometry args={[HEAD_RADIUS, 8, 6]} />
+        <meshLambertMaterial />
       </instancedMesh>
       <instancedMesh
         ref={arms}
         args={[undefined, undefined, people.length * 2]}
         frustumCulled={false}
       >
-        <capsuleGeometry args={[ARM_RADIUS, ARM_LENGTH, 2, 6]} />
-        <meshStandardMaterial roughness={0.8} metalness={0} />
+        <capsuleGeometry args={[ARM_RADIUS, ARM_LENGTH, 1, 5]} />
+        <meshLambertMaterial />
       </instancedMesh>
     </>
   )

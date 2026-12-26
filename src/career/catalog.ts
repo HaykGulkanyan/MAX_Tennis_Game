@@ -1,8 +1,8 @@
 /**
  * Plain data for the career: nationalities, playstyles, and the items a
- * player can own (rackets and outfits). Prices are here for the shop that
- * arrives with the professional tour; for now items are unlocked by
- * achievements and the starter kit.
+ * player can own (rackets and outfits): bought in the shop, or earned through
+ * wins, the story and sponsors. The dearest items are there to give a long
+ * career something to save for.
  */
 
 import type { Avatar, RacketModel } from '../game/avatar';
@@ -123,6 +123,8 @@ export const ITEMS: Item[] = [
   { id: 'racket-tour', kind: 'racket', label: 'Tour Pro 97', blurb: 'What the best players use. Rewards clean timing.', price: 2500, racketModel: 'tour', bonus: { accuracy: 3, power: 3, reflexes: 2, volley: 2 } },
 
   { id: 'racket-carbon', kind: 'racket', label: 'Carbon Zero 98', blurb: 'Light, stiff and very expensive. Fast hands love it.', price: 6000, racketModel: 'tour', bonus: { reflexes: 5, volley: 4, speed: 2, accuracy: 2 } },
+  { id: 'racket-aurum', kind: 'racket', label: 'Aurum 100', blurb: 'Hand-finished frame. Does everything, and knows it.', price: 15000, racketModel: 'tour', bonus: { forehand: 4, backhand: 4, serve: 3, accuracy: 2, consistency: 2 } },
+  { id: 'racket-legend', kind: 'racket', label: 'The Legend 98', blurb: 'One made each year. The waiting list is longer than most careers.', price: 40000, racketModel: 'tour', bonus: { forehand: 4, backhand: 3, serve: 3, power: 3, accuracy: 3, consistency: 2 } },
   { id: 'racket-apex', kind: 'racket', label: 'Apex Precision', blurb: 'Strung by the people who make the strings.', price: 0, racketModel: 'control', bonus: { accuracy: 6, consistency: 4, backhand: 2 }, storyHint: 'Sponsor: finish the Apex Strings contract' },
   { id: 'racket-volt-pro', kind: 'racket', label: 'Volt Overcharge', blurb: 'Made for one player. Not in any shop.', price: 0, racketModel: 'power', bonus: { power: 6, serve: 5, forehand: 4 }, storyHint: 'Sponsor: finish Volt’s “Full charge” contract' },
 
@@ -132,6 +134,9 @@ export const ITEMS: Item[] = [
   { id: 'outfit-sunrise', kind: 'outfit', label: 'Sunrise Tour', blurb: 'Bright and bold. Hard to miss on court.', price: 400, outfit: { color: '#ff8a1f', shirtDesign: 'stripes', shirtAccent: '#f4f7fa', shorts: '#1c2230', shoes: '#ff8a1f', socks: '#f4f7fa' } },
   { id: 'outfit-pastel', kind: 'outfit', label: 'Pastel Club', blurb: 'Soft mint and cream. Hits harder than it looks.', price: 900, outfit: { color: '#9fdcc0', shirtDesign: 'sash', shirtAccent: '#fff6e0', shorts: '#fff6e0', shoes: '#f4f7fa', socks: '#9fdcc0', jacket: '' } },
   { id: 'outfit-crimson', kind: 'outfit', label: 'Crimson Night', blurb: 'For players who like finals.', price: 1800, outfit: { color: '#a51d2d', shirtDesign: 'hoops', shirtAccent: '#1c2230', shorts: '#1c2230', shoes: '#a51d2d', socks: '#1c2230', jacket: '#1c2230' } },
+  { id: 'outfit-emerald', kind: 'outfit', label: 'Emerald Court', blurb: 'Deep green and cream, cut by a proper tailor.', price: 3500, outfit: { color: '#0f6b4f', shirtDesign: 'sash', shirtAccent: '#fff6e0', shorts: '#fff6e0', shoes: '#0f6b4f', socks: '#fff6e0', jacket: '' } },
+  { id: 'outfit-polar', kind: 'outfit', label: 'Polar Night', blurb: 'Ice blue on black, with the jacket to match.', price: 8000, outfit: { color: '#1c2230', shirtDesign: 'hoops', shirtAccent: '#a9dcff', shorts: '#1c2230', shoes: '#a9dcff', socks: '#a9dcff', jacket: '#1c2230' } },
+  { id: 'outfit-gold', kind: 'outfit', label: 'Solid Gold', blurb: 'Subtle was never the plan.', price: 20000, outfit: { color: '#f0b429', shirtDesign: 'star', shirtAccent: '#fff6e0', shorts: '#1c2230', shoes: '#f0b429', socks: '#f0b429', jacket: '#1c2230', accessory: 'headband' } },
   { id: 'outfit-kinetic', kind: 'outfit', label: 'Kinetic Sprint', blurb: 'Coral shoes you can hear coming.', price: 0, storyHint: 'Sponsor: finish the Kinetic contract', outfit: { color: '#1c2230', shirtDesign: 'stripes', shirtAccent: '#ff6b8a', shorts: '#1c2230', shoes: '#ff6b8a', socks: '#f4f7fa', jacket: '' } },
   { id: 'outfit-solaris', kind: 'outfit', label: 'Solaris Heat', blurb: 'Sunset orange to gold.', price: 0, storyHint: 'Sponsor: finish Solaris’s “Heatwave” contract', outfit: { color: '#ff9d3c', shirtDesign: 'star', shirtAccent: '#fff0a8', shorts: '#f4f7fa', shoes: '#ff9d3c', socks: '#fff0a8', jacket: '' } },
   { id: 'outfit-northline-tour', kind: 'outfit', label: 'Northline Expedition', blurb: 'The kit they only make for the top fifty.', price: 0, storyHint: 'Sponsor: finish Northline’s rankings contract', outfit: { color: '#16346b', shirtDesign: 'sash', shirtAccent: '#6ea8ff', shorts: '#16346b', shoes: '#f4f7fa', socks: '#6ea8ff', jacket: '#16346b' } },
