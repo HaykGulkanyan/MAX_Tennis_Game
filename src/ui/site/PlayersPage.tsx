@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import type React from 'react';
 
 import { DEFAULT_AVATAR } from '../../game/avatar';
+import type { Character } from '../../game/avatar';
 import { DEFAULT_ATTRIBUTES } from '../../game/rules';
 import { nationality } from '../../career/catalog';
 import { describe, progressToward } from '../../career/requirements';
@@ -28,6 +29,9 @@ import { AvatarPreview } from '../career/AvatarPreview';
 import { AttributeBars } from '../career/controls';
 import { STYLE_LABELS } from '../career/labels';
 import { Portrait } from '../portraits';
+import { PlayerArt } from './art';
+import { GUESTS, guest } from './guests';
+import type { Guest } from './guests';
 import { CourtLines, PageTitle } from './chrome';
 import type { SiteActions } from './chrome';
 
@@ -54,6 +58,24 @@ function MaxDetail(props: { onPlayAs: () => void; chosen: boolean }): React.Reac
       <div className="st-actions">
         <button type="button" className="st-btn st-btn-lime" onClick={props.onPlayAs}>
           {props.chosen ? 'Playing as Max' : 'Play as Max'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function GuestDetail(props: { g: Guest; onPlayAs: () => void; chosen: boolean }): React.ReactElement {
+  return (
+    <div className="col-detail-info">
+      <span className="tier-pill" style={{ color: '#d8f224' }}>
+        Guest
+      </span>
+      <h2 className="col-detail-name">{props.g.name}</h2>
+      <p className="st-lead">{props.g.blurb} Always in the collection.</p>
+      <AttributeBars attributes={DEFAULT_ATTRIBUTES} compact />
+      <div className="st-actions">
+        <button type="button" className="st-btn st-btn-lime" onClick={props.onPlayAs}>
+          {props.chosen ? 'Playing as' : 'Play as'} {props.g.name}
         </button>
       </div>
     </div>
@@ -155,7 +177,7 @@ export function PlayersPage(props: { actions: SiteActions; initial: string | nul
   const { unlocked, progress, fresh } = useUnlocked();
   const [filter, setFilter] = useState<Filter>('all');
   const [viewing, setViewing] = useState<string>(() =>
-    props.initial && (props.initial === MAX_ID || rosterPlayer(props.initial)) ? props.initial : MAX_ID,
+    props.initial && (props.initial === MAX_ID || guest(props.initial) || rosterPlayer(props.initial)) ? props.initial : MAX_ID,
   );
 
   // "New" badges are shown for this visit, then cleared.
@@ -163,7 +185,8 @@ export function PlayersPage(props: { actions: SiteActions; initial: string | nul
 
   const shown = rosterPlayer(viewing);
   const isMax = viewing === MAX_ID;
-  const open = isMax || unlocked.has(viewing);
+  const shownGuest = guest(viewing);
+  const open = isMax || shownGuest !== undefined || unlocked.has(viewing);
   const list = ROSTER_PLAYERS.filter((p) => filter === 'all' || p.tier === filter);
   const unlockedCount = ROSTER_PLAYERS.filter((p) => unlocked.has(p.id)).length;
 
@@ -174,7 +197,12 @@ export function PlayersPage(props: { actions: SiteActions; initial: string | nul
   const playAs = (id: string | null) => {
     playUiClick();
     setQuickAs(id);
-    if (id === null) setAvatar({ character: 'max' });
+  };
+
+  const playAsCharacter = (character: Character) => {
+    playUiClick();
+    setQuickAs(null);
+    setAvatar({ character });
   };
 
   return (
@@ -185,7 +213,7 @@ export function PlayersPage(props: { actions: SiteActions; initial: string | nul
           <div className="col-head">
             <div>
               <p className="st-kicker">
-                Player collection · {unlockedCount + 1} / {ROSTER_PLAYERS.length + 1} unlocked
+                Player collection · {unlockedCount + 1 + GUESTS.length} / {ROSTER_PLAYERS.length + 1 + GUESTS.length} unlocked
               </p>
               <PageTitle id="players-title" className="col-title">
                 Players
@@ -216,8 +244,8 @@ export function PlayersPage(props: { actions: SiteActions; initial: string | nul
               {open ? (
                 <AvatarPreview
                   key={viewing}
-                  color={isMax ? MAX_COLOR : shown!.color}
-                  avatar={isMax ? DEFAULT_AVATAR : shown!.avatar}
+                  color={shown?.color ?? MAX_COLOR}
+                  avatar={shown?.avatar ?? { ...DEFAULT_AVATAR, character: shownGuest?.id ?? 'max' }}
                   className="col-preview"
                 />
               ) : (
@@ -226,7 +254,13 @@ export function PlayersPage(props: { actions: SiteActions; initial: string | nul
                 </div>
               )}
               {isMax ? (
-                <MaxDetail onPlayAs={() => playAs(null)} chosen={quickAs === null && profile.avatar.character === 'max'} />
+                <MaxDetail onPlayAs={() => playAsCharacter('max')} chosen={quickAs === null && profile.avatar.character === 'max'} />
+              ) : shownGuest ? (
+                <GuestDetail
+                  g={shownGuest}
+                  onPlayAs={() => playAsCharacter(shownGuest.id)}
+                  chosen={quickAs === null && profile.avatar.character === shownGuest.id}
+                />
               ) : (
                 <PlayerDetail
                   p={shown!}
@@ -262,6 +296,22 @@ export function PlayersPage(props: { actions: SiteActions; initial: string | nul
                   </button>
                 </li>
               )}
+              {filter === 'all' &&
+                GUESTS.map((g) => (
+                  <li key={g.id}>
+                    <button
+                      type="button"
+                      className="col-card"
+                      aria-pressed={viewing === g.id}
+                      aria-label={g.name}
+                      onClick={() => pick(g.id)}
+                    >
+                      <PlayerArt id={g.id} framing="bust" />
+                      <span className="col-card-name">{g.name}</span>
+                      {quickAs === null && profile.avatar.character === g.id && <span className="col-badge">You</span>}
+                    </button>
+                  </li>
+                ))}
               {list.map((p) => {
                 const isOpen = unlocked.has(p.id);
                 return (

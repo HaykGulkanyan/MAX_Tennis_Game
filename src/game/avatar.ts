@@ -15,14 +15,26 @@ import { SHIRT_COLORS } from './constants';
 import type { PlayerProfile } from './types';
 
 /**
- * Who the player is. 'max' is Max, a ready-made character with his own kit
- * (public/models/max.glb); 'custom' is the build-your-own player, which every
+ * Who the player is. Ready-made characters come with their own kit and model
+ * (public/models/<id>.glb); 'custom' is the build-your-own player, which every
  * other option on the Customize screen shapes. Max is the default.
  */
-export const CHARACTERS = ['max', 'custom'] as const;
+export const READY_MADE = [
+  'max', 'federer', 'nadal', 'novak', 'neymar', 'blue', 'maroon', 'headband', 'cap', 'sleeveless',
+] as const;
+export const CHARACTERS = [...READY_MADE, 'custom'] as const;
 export type Character = (typeof CHARACTERS)[number];
 export const CHARACTER_LABELS: Record<Character, string> = {
   max: 'Max',
+  federer: 'Federer',
+  nadal: 'Nadal',
+  novak: 'Novak',
+  neymar: 'Neymar',
+  blue: 'Blue Shirt',
+  maroon: 'Maroon Polo',
+  headband: 'Headband',
+  cap: 'Green Cap',
+  sleeveless: 'Sleeveless',
   custom: 'Create your own',
 };
 

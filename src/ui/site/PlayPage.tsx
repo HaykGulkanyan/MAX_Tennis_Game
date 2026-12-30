@@ -15,6 +15,7 @@ import { useStore } from '../../state/store';
 import { CourtLines, PageTitle, PlayIcon } from './chrome';
 import type { SiteActions } from './chrome';
 import { PlayerArt } from './art';
+import { guest } from './guests';
 import { fullName, rosterPlayer } from '../../career/roster';
 
 /** Who plays whom in a quick match, as picked in the collection. */
@@ -26,7 +27,8 @@ function Lineup(props: { onChange: () => void }): React.ReactElement {
   const setQuickAs = useStore((s) => s.setQuickAs);
   const as = quickAs ? rosterPlayer(quickAs) : undefined;
   const vs = quickVs ? rosterPlayer(quickVs) : undefined;
-  const me = as ? fullName(as) : profile.avatar.character === 'max' ? 'Max' : profile.name.trim() || 'Your player';
+  const character = profile.avatar.character;
+  const me = as ? fullName(as) : character !== 'custom' ? (guest(character)?.name ?? 'Max') : profile.name.trim() || 'Your player';
   return (
     <div className="st-lineup">
       <p className="st-label">Line-up</p>
@@ -162,6 +164,8 @@ function Lobby(props: { onJoin: (code: string) => void }): React.ReactElement {
 export function PlayPage(props: { actions: SiteActions }): React.ReactElement {
   const { actions } = props;
   const difficulty = useStore((s) => s.difficulty);
+  // Your own design has no picture of its own here, so Max stands in for it.
+  const myCharacter = useStore((s) => (s.profile.avatar.character === 'custom' ? 'max' : s.profile.avatar.character));
   const setDifficulty = useStore((s) => s.setDifficulty);
   const roomPublic = useStore((s) => s.roomPublic);
   const setRoomPublic = useStore((s) => s.setRoomPublic);
@@ -195,7 +199,7 @@ export function PlayPage(props: { actions: SiteActions }): React.ReactElement {
             </label>
           </div>
           <div className="st-vs" aria-hidden="true">
-            <PlayerArt id={quickAs ?? 'max'} />
+            <PlayerArt id={quickAs ?? myCharacter} />
             <span className="st-vs-badge">VS</span>
             <PlayerArt id={quickVs ?? 'nia-okafor'} />
           </div>

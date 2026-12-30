@@ -34,12 +34,12 @@ import type { Avatar, FacialHair } from '../game/avatar';
 import { RACKET_MODEL_INFO } from '../game/avatar';
 import { DRACO_PATH } from './draco';
 
-const MODEL_URLS: Record<Avatar['character'], string> = {
-  max: `${import.meta.env.BASE_URL}models/max.glb`,
-  custom: `${import.meta.env.BASE_URL}models/player.glb`,
-};
-useGLTF.preload(MODEL_URLS.max, DRACO_PATH);
-useGLTF.preload(MODEL_URLS.custom, DRACO_PATH);
+function modelUrl(character: Avatar['character']): string {
+  return `${import.meta.env.BASE_URL}models/${character === 'custom' ? 'player' : character}.glb`;
+}
+// The guest characters are about 2 MB each, so they load only when picked.
+useGLTF.preload(modelUrl('max'), DRACO_PATH);
+useGLTF.preload(modelUrl('custom'), DRACO_PATH);
 
 /* ------------------------------------------------------------------ *
  * The drive: what the game tells the model each frame.
@@ -651,7 +651,7 @@ type Props = {
 };
 
 export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactElement {
-  const gltf = useGLTF(MODEL_URLS[avatar.character], DRACO_PATH);
+  const gltf = useGLTF(modelUrl(avatar.character), DRACO_PATH);
   const turn = useRef<THREE.Group>(null);
 
   // One deep clone per player: its own skeleton and its own materials.

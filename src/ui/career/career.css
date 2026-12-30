@@ -800,3 +800,7 @@
   .hub-xp { flex: 1 1 100%; }
   .hub-top > .cr-back { flex: 1 1 100%; text-align: left; }
 }
+
+/* Guest characters have ready pictures (full figure); a bust shows the top. */
+.portrait.guest-art-full { object-fit: contain; object-position: bottom; }
+.portrait.guest-art-bust { object-fit: cover; object-position: top; }

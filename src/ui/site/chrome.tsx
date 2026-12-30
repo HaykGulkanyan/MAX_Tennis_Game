@@ -10,6 +10,7 @@ import { useStore } from '../../state/store';
 import { fullName, rosterPlayer } from '../../career/roster';
 import { useCareer } from '../../career/useCareer';
 import { PlayerArt } from './art';
+import { guest } from './guests';
 
 /** What every page can do: move to another page, and start things. */
 export type SiteActions = {
@@ -91,8 +92,8 @@ export function SiteNav(props: { page: MenuPage; actions: SiteActions }): React.
   const character = profile.avatar.character;
   // Who you play as in quick matches: a collection player, Max, or your own.
   const as = quickAs ? rosterPlayer(quickAs) : undefined;
-  const faceId = as ? as.id : character === 'max' ? 'max' : null;
-  const faceName = as ? fullName(as) : character === 'max' ? 'Max' : name || 'Player';
+  const faceId = as ? as.id : character !== 'custom' ? character : null;
+  const faceName = as ? fullName(as) : character !== 'custom' ? (guest(character)?.name ?? 'Max') : name || 'Player';
   return (
     <header className="st-topbar">
       <nav className="st-nav st-wrap" aria-label="Main">

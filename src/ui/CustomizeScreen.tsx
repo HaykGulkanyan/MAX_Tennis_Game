@@ -321,7 +321,7 @@ function MaxPanel(): React.ReactElement {
   return (
     <>
       <p className="field-note">
-        Max plays in his own kit. Pick &ldquo;Create your own&rdquo; to design a player from scratch.
+        {CHARACTER_LABELS[avatar.character]} comes with a ready-made kit. Pick &ldquo;Create your own&rdquo; to design a player from scratch.
       </p>
       <Swatches
         label="Racket colour"
@@ -357,7 +357,7 @@ export function CustomizeScreen(props: { onDone: () => void }): React.ReactEleme
             value={character}
             onPick={(next) => setAvatar({ character: next })}
           />
-          {character === 'max' ? (
+          {character !== 'custom' ? (
             <div className="customize-panel">
               <MaxPanel />
             </div>
