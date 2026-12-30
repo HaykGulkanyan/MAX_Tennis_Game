@@ -24,6 +24,7 @@ import { reducedMotion } from './fx';
 import { useCareer } from '../career/useCareer';
 import { pressurePoint } from '../game/pressure';
 import { AimMarker, Ball, BallShadow, Player } from './Actors';
+import { BallMark, FLIGHT_FRAMES, REVIEW_FOV, reviewBall, reviewView } from './LineCheck';
 import { drivePlayer, type PlayerDrive } from './PlayerModel';
 import { Engine } from '../game/engine';
 import { legalAim } from '../game/simulation';
@@ -31,7 +32,7 @@ import type { InputController } from '../game/input';
 import { PHYSICS } from '../game/constants';
 import { VENUE_SURFACE } from '../game/rules';
 import { useStore } from '../state/store';
-import type { PlayerSide } from '../game/types';
+import type { LineCall, PlayerSide, Vec3 } from '../game/types';
 
 type Props = {
   engine: Engine;
@@ -167,6 +168,9 @@ export function GameScene({ engine, input, side, loading, hold }: Props) {
   const ball = useRef<THREE.Group>(null);
   const ballShadow = useRef<THREE.Mesh>(null);
   const aim = useRef<THREE.Group>(null);
+  const mark = useRef<THREE.Group>(null);
+  /** The bird's-eye check: the flight to replay, and how far into it we are. */
+  const check = useMemo(() => ({ path: [] as Vec3[], flight: [] as Vec3[], call: null as LineCall | null, t: 0, wasAbove: false }), []);
 
   const profiles = useStore((s) => s.profiles);
   const syncMatch = useStore((s) => s.syncMatch);
@@ -178,6 +182,7 @@ export function GameScene({ engine, input, side, loading, hold }: Props) {
    * The frame loop reads the value through this binding.
    */
   const cameraMode = useStore((s) => s.cameraMode);
+  const lineCheck = useStore((s) => s.lineCheck);
   /** The walk-on before the match, and the winner's shot after it. */
   const entrance = useStore((s) => s.entrance !== null);
   const finale = useStore((s) => s.screen === 'match-over');
@@ -258,6 +263,24 @@ export function GameScene({ engine, input, side, loading, hold }: Props) {
 
     const snapshot = engine.snapshot;
 
+    // Keep the last moments of the flight, and set them aside when the ball lands.
+    const live = snapshot.match.phase === 'rally';
+    if (live) {
+      check.path.push({ ...snapshot.ball.position });
+      if (check.path.length > FLIGHT_FRAMES) check.path.shift();
+    } else if (snapshot.match.phase === 'serving') {
+      check.path.length = 0;
+    }
+    const call = snapshot.call ?? null;
+    if (call && (check.call?.x !== call.x || check.call.z !== call.z)) {
+      check.flight = check.path.slice(0, -1);
+    }
+    check.call = call;
+    const reviewing = !!snapshot.review && call !== null && lineCheck && !finale;
+    check.t = reviewing ? check.t + Math.min(delta, 0.5) : 0;
+    const review = reviewing ? reviewView(check.t, call.margin) : null;
+    const above = review?.above ?? false;
+
     // 3. Push state into the scene graph.
     const groups: [THREE.Group | null, THREE.Group | null] = [
       player0.current,
@@ -310,10 +333,15 @@ export function GameScene({ engine, input, side, loading, hold }: Props) {
     }
 
     // The set pieces are about the players: no ball hanging in the air.
-    if (ball.current) ball.current.visible = !entrance && !finale;
-    if (ballShadow.current) ballShadow.current.visible = !entrance && !finale;
+    if (above && call && ball.current) reviewBall(check.t, check.flight, call, ball.current.position);
+    if (mark.current) {
+      mark.current.visible = above && !!review?.landed;
+      if (call) mark.current.position.set(call.x, 0, call.z);
+    }
+    if (ball.current) ball.current.visible = !entrance && !finale && !review?.landed;
+    if (ballShadow.current) ballShadow.current.visible = !entrance && !finale && !review?.landed;
 
-    if (ball.current) {
+    if (ball.current && !above) {
       const p = snapshot.ball.position;
       if (engine.role === 'guest' || engine.role === 'spectator') {
         /*
@@ -330,6 +358,17 @@ export function GameScene({ engine, input, side, loading, hold }: Props) {
         ball.current.position.z += (p.z - ball.current.position.z) * blend;
       } else {
         ball.current.position.set(p.x, p.y, p.z);
+      }
+    }
+
+    // Before a serve the server holds the ball in their free hand. The rules
+    // keep it in the air beside them, which is where the serve is struck.
+    if (ball.current && snapshot.match.phase === 'serving') {
+      const hand = groups[snapshot.match.server]?.getObjectByName('handL');
+      if (hand) {
+        hand.getWorldPosition(ball.current.position);
+        ball.current.position.y += PHYSICS.ballRadius * 0.6;
+        ball.current.position.z += (snapshot.match.server === 0 ? 1 : -1) * PHYSICS.ballRadius * 0.8;
       }
     }
 
@@ -380,9 +419,9 @@ export function GameScene({ engine, input, side, loading, hold }: Props) {
       aim.current.scale.setScalar(1 + 0.6 * charge);
       // Hide it when there is no shot to aim: between points and once the
       // match is decided.
-      const live =
+      const shotToPlay =
         snapshot.match.phase === 'rally' || snapshot.match.phase === 'serving';
-      aim.current.visible = live && !entrance && !finale;
+      aim.current.visible = shotToPlay && !entrance && !finale;
     }
 
     /*
@@ -461,7 +500,7 @@ export function GameScene({ engine, input, side, loading, hold }: Props) {
       pose = finalePose(finaleClock.current, snapshot.players[star].position, star);
     }
 
-    const fov = pose?.fov ?? rig.fov;
+    const fov = above ? REVIEW_FOV : (pose?.fov ?? rig.fov);
     if (camera instanceof THREE.PerspectiveCamera && camera.fov !== fov) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
@@ -478,11 +517,29 @@ export function GameScene({ engine, input, side, loading, hold }: Props) {
       camera.position.lerp(scratch.desiredCamera, blend);
       cameraLook.lerp(scratch.desiredTarget, blend);
     }
+    if (above && call && review) {
+      // Straight down, with the far end of the court at the top of the screen.
+      camera.up.set(0, 0, -behind);
+      camera.position.set(call.x, review.height, call.z);
+      cameraLook.set(call.x, 0, call.z);
+    } else if (check.wasAbove) {
+      // Cut back to the match, rather than swooping down across the court.
+      camera.up.set(0, 1, 0);
+      camera.position.copy(scratch.desiredCamera);
+      cameraLook.copy(scratch.desiredTarget);
+    }
+    check.wasAbove = above;
     camera.lookAt(cameraLook);
 
     // Hide our own body in first person, or it fills the screen.
     const ownGroup = side === 0 ? player0.current : player1.current;
     if (ownGroup) ownGroup.visible = !rig.hideSelf || pose !== null;
+    // From above, a player standing over the mark would hide it.
+    for (let i = 0; i < 2; i++) {
+      const group = groups[i];
+      if (!group || (group === ownGroup && !group.visible)) continue;
+      group.visible = !(above && call && Math.hypot(group.position.x - call.x, group.position.z - call.z) < 1.6);
+    }
 
     /*
      * 5. Hand the input controller the camera's basis, flattened onto the
@@ -529,6 +586,8 @@ export function GameScene({ engine, input, side, loading, hold }: Props) {
         stats: snapshot.stats,
         surface: snapshot.config?.surface ?? 'hard',
         setsToWin: snapshot.config?.format.setsToWin ?? 1,
+        call: m.phase === 'point-over' ? (snapshot.call ?? null) : null,
+        review: !!snapshot.review && lineCheck,
       });
       if (engine.role !== 'spectator') setShot(input.getShot());
     }
@@ -542,6 +601,7 @@ export function GameScene({ engine, input, side, loading, hold }: Props) {
       <Ball ref={ball} />
       <BallShadow ref={ballShadow} />
       <AimMarker ref={aim} />
+      <BallMark ref={mark} />
       <MatchEffects snapshot={readSnapshot} surface={VENUE_SURFACE[venue]} />
       {finale && winner !== null && (winner === side || engine.role === 'spectator') && !still && (
         <Confetti x={engine.snapshot.players[winner].position.x} z={engine.snapshot.players[winner].position.z} />

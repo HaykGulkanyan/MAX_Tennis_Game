@@ -18,6 +18,7 @@
  */
 /// <reference types="@react-three/fiber" />
 
+import { useMemo } from 'react'
 import type React from 'react'
 import type * as THREE from 'three'
 
@@ -25,6 +26,8 @@ import { COURT } from '../game/constants'
 import type { PlayerSide } from '../game/types'
 import { VENUE_PALETTE } from '../game/venues'
 import type { Venue } from '../game/venues'
+import { VENUE_SURFACE } from '../game/rules'
+import { grainFor, netTexture, wearTexture } from './textures'
 import { Stadium } from './Stadium'
 import { Sky, VenueScenery } from './VenueScenery'
 
@@ -200,7 +203,7 @@ function Line({ position, size, color }: LineProps) {
  * Mowing stripes for a grass court: bands across the court in a second
  * green, lifted between the surface and the paint so neither z-fights.
  */
-function GrassStripes({ color }: { color: string }): React.ReactElement {
+function GrassStripes({ color, map }: { color: string; map: THREE.Texture }): React.ReactElement {
   const bands = 12
   const length = (FIELD_HALF_Z * 2) / bands
   return (
@@ -214,7 +217,7 @@ function GrassStripes({ color }: { color: string }): React.ReactElement {
           ref={freezeTransform}
         >
           <planeGeometry args={[FIELD_HALF_X * 2, length]} />
-          <meshStandardMaterial color={color} roughness={0.95} metalness={0} />
+          <meshStandardMaterial color={color} map={map} roughness={0.95} metalness={0} />
         </mesh>
       ))}
     </>
@@ -232,6 +235,17 @@ export function Court({
   const pal = VENUE_PALETTE[venue]
   // Side 0 defends -Z and looks toward +Z, so its far end is +Z.
   const farSign = side === 0 ? 1 : -1
+  const surface = VENUE_SURFACE[venue]
+  const maps = useMemo(
+    () => ({
+      field: grainFor(surface, FIELD_HALF_X * 2, FIELD_HALF_Z * 2),
+      court: grainFor(surface, COURT.halfWidth * 2, COURT.halfLength * 2),
+      stripe: grainFor(surface, FIELD_HALF_X * 2, FIELD_HALF_Z / 6),
+      wear: wearTexture(),
+      net: netTexture(NET_HALF_WIDTH * 2, NET_MESH_HEIGHT),
+    }),
+    [surface],
+  )
   return (
     <group>
       <Sky palette={pal} />
@@ -267,6 +281,14 @@ export function Court({
         shadow-normalBias={0.02}
       />
 
+      {/*
+        Two low lights from the other sides. The sun alone left every player
+        dark from behind, which is how you see your own. They are nearly level
+        with the ground, so they lift the people and hardly touch the court.
+      */}
+      <directionalLight position={[-16, 4, -20]} intensity={pal.sunIntensity * 0.5} color={pal.ambient} />
+      <directionalLight position={[10, 3.5, -22]} intensity={pal.sunIntensity * 0.28} color={pal.sun} />
+
       {/* ---------- Court surface ---------- */}
 
       {/*
@@ -282,6 +304,7 @@ export function Court({
         <planeGeometry args={[FIELD_HALF_X * 2, FIELD_HALF_Z * 2]} />
         <meshStandardMaterial
           color={pal.runoff}
+          map={maps.field}
           roughness={0.95}
           metalness={0}
         />
@@ -300,12 +323,19 @@ export function Court({
         <planeGeometry args={[COURT.halfWidth * 2, COURT.halfLength * 2]} />
         <meshStandardMaterial
           color={pal.court}
+          map={maps.court}
           roughness={0.95}
           metalness={0}
         />
       </mesh>
 
-      {pal.stripes ? <GrassStripes color={pal.stripes} /> : null}
+      {pal.stripes ? <GrassStripes color={pal.stripes} map={maps.stripe} /> : null}
+
+      {/* Worn patches along the baselines. A hard court does not wear like that. */}
+      {surface !== 'hard' && <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.0075, 0]} ref={freezeTransform}>
+        <planeGeometry args={[COURT.halfWidth * 2.3, COURT.halfLength * 2.4]} />
+        <meshLambertMaterial map={maps.wear} color="#f3e3c3" transparent depthWrite={false} />
+      </mesh>}
 
       {/* ---------- Painted lines ---------- */}
 
@@ -380,10 +410,11 @@ export function Court({
           <boxGeometry args={[NET_HALF_WIDTH * 2, NET_MESH_HEIGHT, 0.02]} />
           <meshStandardMaterial
             color={COLORS.netMesh}
+            map={maps.net}
             roughness={0.9}
             metalness={0}
             transparent
-            opacity={0.55}
+            opacity={0.9}
             depthWrite={false}
           />
         </mesh>
@@ -400,6 +431,12 @@ export function Court({
             roughness={0.7}
             metalness={0}
           />
+        </mesh>
+
+        {/* The strap that holds the middle of the net down. */}
+        <mesh position={[0, NET_MESH_HEIGHT / 2, 0]} ref={freezeTransform}>
+          <boxGeometry args={[0.06, NET_MESH_HEIGHT, 0.03]} />
+          <meshStandardMaterial color={COLORS.netBand} roughness={0.7} metalness={0} />
         </mesh>
 
         {/* Posts, just outside each sideline. */}

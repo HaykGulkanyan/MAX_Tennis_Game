@@ -34,6 +34,7 @@ import type { Avatar, FacialHair } from '../game/avatar';
 import { RACKET_MODEL_INFO } from '../game/avatar';
 import { DRACO_PATH } from './draco';
 import { modelUrl } from './modelUrls';
+import { facialHairGeometry, headbandOverHair, repairShirt, repairShortHair } from './playerMesh';
 
 // The guest characters are about 2 MB each, so they load only when picked.
 useGLTF.preload(modelUrl('max'), DRACO_PATH);
@@ -126,86 +127,8 @@ function visibleVariants(avatar: Avatar): Set<string> {
  * hand to add them, so they are built here from the model's own data and
  * bound to its skeleton, which makes them follow every animation exactly.
  * All coordinates are the model's bind pose: metres, feet at y=0, facing -Z.
- * The face measurements below were read off the Skin vertices of player.glb.
+ * The facial hair and the repairs to the file's own meshes are in playerMesh.ts.
  * ------------------------------------------------------------------ */
-
-/** Ellipse of the jaw at a height: centre z, half depth, half width. */
-const JAW: [y: number, cz: number, rz: number, rx: number][] = [
-  [1.53, -0.012, 0.074, 0.062],
-  [1.55, -0.031, 0.078, 0.062],
-  [1.58, -0.026, 0.089, 0.072],
-  [1.61, -0.012, 0.109, 0.102],
-  [1.64, -0.012, 0.118, 0.111],
-];
-
-function jawAt(y: number): { cz: number; rz: number; rx: number } {
-  let i = 0;
-  while (i < JAW.length - 2 && y > JAW[i + 1][0]) i++;
-  const [y0, cz0, rz0, rx0] = JAW[i];
-  const [y1, cz1, rz1, rx1] = JAW[i + 1];
-  const t = THREE.MathUtils.clamp((y - y0) / (y1 - y0), 0, 1);
-  return { cz: cz0 + (cz1 - cz0) * t, rz: rz0 + (rz1 - rz0) * t, rx: rx0 + (rx1 - rx0) * t };
-}
-
-/**
- * Which parts of the face a style covers, as a mask over (height, angle from
- * the front in radians). The mouth sits at y 1.587-1.609, front and centre.
- */
-const FACIAL_MASKS: Record<Exclude<FacialHair, 'none'>, (y: number, a: number) => boolean> = {
-  stubble: (y, a) => y < 1.632 && (Math.abs(a) > 0.62 || y < 1.585) && Math.abs(a) < 1.9,
-  beard: (y, a) => y < 1.632 && (Math.abs(a) > 0.62 || y < 1.585) && Math.abs(a) < 1.9,
-  full: (y, a) => y < 1.632 && (Math.abs(a) > 0.62 || y < 1.585 || (y > 1.608 && y < 1.622)) && Math.abs(a) < 1.9,
-  goatee: (y, a) => y < 1.587 && Math.abs(a) < 0.5,
-  moustache: (y, a) => y > 1.607 && y < 1.623 && Math.abs(a) < 0.62,
-};
-
-function facialHairGeometry(style: Exclude<FacialHair, 'none'>, headBone: number): THREE.BufferGeometry {
-  const mask = FACIAL_MASKS[style];
-  const offset = style === 'stubble' ? 0.002 : style === 'moustache' ? 0.009 : 0.007;
-  const rows = 26;
-  const cols = 40;
-  const y0 = style === 'moustache' ? 1.604 : 1.528;
-  const y1 = style === 'moustache' ? 1.626 : 1.636;
-  const positions: number[] = [];
-  const point = (y: number, a: number): [number, number, number] => {
-    const jaw = jawAt(y);
-    // A beard has body: thicker at the chin than at the sideburns.
-    const bulk = style === 'full' ? 0.006 * Math.cos(a / 2) : 0;
-    // The lowest rows curl in under the chin instead of hanging straight
-    // down like a skirt, which made beards read as a flat block.
-    const curl = style === 'moustache' ? 1 : 0.72 + 0.28 * THREE.MathUtils.smoothstep(y, y0, y0 + 0.02);
-    const rx = (jaw.rx + offset + bulk) * curl;
-    const rz = (jaw.rz + offset + bulk) * curl;
-    return [Math.sin(a) * rx, y, jaw.cz - Math.cos(a) * rz];
-  };
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const ya = y0 + ((y1 - y0) * r) / rows;
-      const yb = y0 + ((y1 - y0) * (r + 1)) / rows;
-      const aa = -2 + (4 * c) / cols;
-      const ab = -2 + (4 * (c + 1)) / cols;
-      if (!mask((ya + yb) / 2, (aa + ab) / 2)) continue;
-      const p00 = point(ya, aa);
-      const p01 = point(ya, ab);
-      const p10 = point(yb, aa);
-      const p11 = point(yb, ab);
-      positions.push(...p00, ...p10, ...p01, ...p01, ...p10, ...p11);
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  const count = positions.length / 3;
-  const skinIndex = new Uint16Array(count * 4);
-  const skinWeight = new Float32Array(count * 4);
-  for (let i = 0; i < count; i++) {
-    skinIndex[i * 4] = headBone;
-    skinWeight[i * 4] = 1;
-  }
-  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4));
-  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4));
-  geometry.computeVertexNormals();
-  return geometry;
-}
 
 /** The jacket print: a zip down the front and a contrasting collar. */
 function paintJacket(): HTMLCanvasElement {
@@ -238,18 +161,29 @@ type Extras = {
   racket: { mesh: THREE.Mesh; original: Float32Array }[];
   chest: THREE.Object3D | null;
   head: THREE.Object3D | null;
+  /** Two fits of the headband: on skin, and over hair. */
+  headband: { mesh: THREE.Mesh; bare: THREE.BufferGeometry; overHair: THREE.BufferGeometry } | null;
 };
 
 function buildExtras(model: THREE.Object3D, materials: Map<string, THREE.MeshStandardMaterial>): Extras {
-  const extras: Extras = { jacket: null, facial: new Map(), racket: [], chest: null, head: null };
+  const extras: Extras = { jacket: null, facial: new Map(), racket: [], chest: null, head: null, headband: null };
   extras.chest = model.getObjectByName('chest') ?? null;
   extras.head = model.getObjectByName('head') ?? null;
   let shirt: THREE.SkinnedMesh | null = null;
+  let skin: THREE.BufferGeometry | null = null;
   model.traverse((node) => {
     const mesh = node as THREE.SkinnedMesh;
     if (!mesh.isMesh) return;
     const name = (mesh.material as THREE.Material).name;
-    if (name === 'Shirt' && mesh.isSkinnedMesh) shirt = mesh;
+    if (name === 'Shirt' && mesh.isSkinnedMesh) {
+      mesh.geometry = repairShirt(mesh.geometry);
+      shirt = mesh;
+    }
+    if (name === 'Skin') skin = mesh.geometry;
+    if (mesh.name === 'Hair_short') mesh.geometry = repairShortHair(mesh.geometry);
+    if (mesh.name === 'Headband') {
+      extras.headband = { mesh, bare: mesh.geometry, overHair: headbandOverHair(mesh.geometry) };
+    }
     if (name === 'RacketFrame' || name === 'Strings') {
       // Own copy: the loaded geometry is shared with every other clone.
       mesh.geometry = mesh.geometry.clone();
@@ -286,20 +220,22 @@ function buildExtras(model: THREE.Object3D, materials: Map<string, THREE.MeshSta
 
   // Facial hair, all bound to the head bone.
   const headIndex = shirtMesh.skeleton.bones.findIndex((b) => b.name === 'head');
-  if (headIndex >= 0) {
+  const skinGeometry = skin as THREE.BufferGeometry | null;
+  if (headIndex >= 0 && skinGeometry) {
     const hairMat = new THREE.MeshStandardMaterial({ name: 'FacialHair', roughness: 0.9, side: THREE.DoubleSide });
     const stubbleMat = new THREE.MeshStandardMaterial({
       name: 'Stubble',
       roughness: 1,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.5,
+      vertexColors: true,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     materials.set('FacialHair', hairMat);
     materials.set('Stubble', stubbleMat);
     for (const style of ['stubble', 'moustache', 'goatee', 'beard', 'full'] as const) {
-      const mesh = new THREE.SkinnedMesh(facialHairGeometry(style, headIndex), style === 'stubble' ? stubbleMat : hairMat);
+      const mesh = new THREE.SkinnedMesh(facialHairGeometry(style, skinGeometry, headIndex), style === 'stubble' ? stubbleMat : hairMat);
       mesh.name = `FacialHair_${style}`;
       mesh.frustumCulled = false;
       mesh.visible = false;
@@ -411,7 +347,7 @@ function paintShirt(shirt: string, avatar: Avatar): HTMLCanvasElement {
   // Trim in the accent colour: the sleeve cuffs and the hem.
   ctx.fillStyle = avatar.shirtAccent;
   ctx.fillRect(0, KIT_H * 0.072, KIT_W, KIT_H * 0.016);
-  ctx.fillRect(0, KIT_H * 0.985, KIT_W, KIT_H * 0.015);
+  ctx.fillRect(0, KIT_H * 0.965, KIT_W, KIT_H * 0.035);
   return canvas;
 }
 
@@ -469,6 +405,10 @@ function applyLook(
       mesh.visible = style === avatar.facialHair;
     });
     applyRacketHead(extras, racketInfo.head);
+    if (extras.headband) {
+      const { mesh, bare, overHair } = extras.headband;
+      mesh.geometry = avatar.hairStyle === 'none' || avatar.hairStyle === 'mohawk' ? bare : overHair;
+    }
   }
   // Height scales the whole body; build widens it.
   const tall = 1 + 0.08 * avatar.height;
@@ -563,18 +503,41 @@ function easePose(model: THREE.Object3D): EaseBone[] {
   return pose;
 }
 
+/**
+ * One clip as two layers, so the legs can go on running while the arms are
+ * already preparing or playing a shot. Both layers always share a clock.
+ */
+type Layered = { legs: THREE.AnimationAction; body: THREE.AnimationAction };
+
+const LEG_BONES = /^(hips|thigh|shin|foot)/;
+
+function layersOf(clip: THREE.AnimationClip): [legs: THREE.AnimationClip, body: THREE.AnimationClip] {
+  const legs = clip.tracks.filter((t) => LEG_BONES.test(t.name));
+  const body = clip.tracks.filter((t) => !LEG_BONES.test(t.name));
+  return [
+    new THREE.AnimationClip(`${clip.name}_legs`, clip.duration, legs),
+    new THREE.AnimationClip(`${clip.name}_body`, clip.duration, body),
+  ];
+}
+
+const both = (a: Layered, f: (action: THREE.AnimationAction) => void) => {
+  f(a.legs);
+  f(a.body);
+};
+
 type Rig = {
   /** The at-ease pose, and the parts moved on top of it. */
   ease: EaseBone[];
+  spine: THREE.Object3D | null;
   chest: THREE.Object3D | null;
   head: THREE.Object3D | null;
   racket: THREE.Object3D | null;
   mixer: THREE.AnimationMixer;
-  idle: THREE.AnimationAction;
-  run: THREE.AnimationAction;
-  prepForehand: THREE.AnimationAction;
-  prepBackhand: THREE.AnimationAction;
-  oneShots: Record<string, THREE.AnimationAction>;
+  idle: Layered;
+  run: Layered;
+  prepForehand: Layered;
+  prepBackhand: Layered;
+  oneShots: Record<string, Layered>;
 };
 
 function buildRig(model: THREE.Object3D, clips: THREE.AnimationClip[]): Rig {
@@ -586,32 +549,33 @@ function buildRig(model: THREE.Object3D, clips: THREE.AnimationClip[]): Rig {
     if (!found) throw new Error(`player.glb is missing the ${name} animation`);
     return found;
   };
-  const loop = (name: string) => {
-    const a = mixer.clipAction(clip(name));
-    a.play();
-    a.weight = 0;
-    return a;
+  const layered = (name: string, setUp: (action: THREE.AnimationAction) => void): Layered => {
+    const [legs, body] = layersOf(clip(name)).map((c) => {
+      const action = mixer.clipAction(c);
+      setUp(action);
+      action.weight = 0;
+      return action;
+    });
+    return { legs, body };
   };
+  const loop = (name: string) => layered(name, (a) => a.play());
   /** A clip frozen on its first frame: the wound-up backswing. */
-  const pose = (name: string) => {
-    const a = mixer.clipAction(clip(name).clone());
-    a.play();
-    a.paused = true;
-    a.time = 0;
-    a.weight = 0;
-    return a;
-  };
-  const once = (name: string) => {
-    const a = mixer.clipAction(clip(name));
-    a.setLoop(THREE.LoopOnce, 1);
-    a.clampWhenFinished = true;
-    a.weight = 0;
-    return a;
-  };
+  const pose = (name: string) =>
+    layered(name, (a) => {
+      a.play();
+      a.paused = true;
+      a.time = 0;
+    });
+  const once = (name: string) =>
+    layered(name, (a) => {
+      a.setLoop(THREE.LoopOnce, 1);
+      a.clampWhenFinished = true;
+    });
   const idle = loop('Idle');
-  idle.weight = 1;
+  both(idle, (a) => (a.weight = 1));
   return {
     ease,
+    spine: model.getObjectByName('spine') ?? null,
     chest: model.getObjectByName('chest') ?? null,
     head: model.getObjectByName('head') ?? null,
     racket: model.getObjectByName('Racket') ?? null,
@@ -628,6 +592,13 @@ function buildRig(model: THREE.Object3D, clips: THREE.AnimationClip[]): Rig {
     },
   };
 }
+
+/** Ground speed the run clip's feet match when played at normal rate, m/s. */
+const RUN_CLIP_SPEED = 2.8;
+/** Furthest the legs turn from the net while the arms are playing a shot. */
+const SHOT_LEG_YAW = 1.4;
+/** Of that, how much the waist turns back so the shot still faces the net. */
+const SHOT_WAIST = 0.85;
 
 function approach(current: number, target: number, rate: number, dt: number): number {
   return current + (target - current) * (1 - Math.exp(-rate * dt));
@@ -694,11 +665,13 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
   // always does once in development, under StrictMode). Without restarting
   // them the model would stand frozen in its bind pose, a T-pose.
   useEffect(() => {
-    for (const action of [rig.idle, rig.run]) action.play();
-    for (const action of [rig.prepForehand, rig.prepBackhand]) {
-      action.play();
-      action.paused = true;
-      action.time = 0;
+    for (const layers of [rig.idle, rig.run]) both(layers, (a) => a.play());
+    for (const layers of [rig.prepForehand, rig.prepBackhand]) {
+      both(layers, (a) => {
+        a.play();
+        a.paused = true;
+        a.time = 0;
+      });
     }
     return () => {
       rig.mixer.stopAllAction();
@@ -740,10 +713,14 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
     anim.current.shotW = 0;
     // Fresh bones carry no body scale yet.
     bodyScale.current = { chest: 1, head: 1 };
+    untwisted.current.clear();
   }, [rig]);
 
   /** The torso and head factors last applied on top of the animation. */
   const bodyScale = useRef({ chest: 1, head: 1 });
+
+  /** Bones turned on top of the clips last frame, as the clips had left them. */
+  const untwisted = useRef(new Map<THREE.Object3D, THREE.Quaternion>());
 
   /** Animation state that lives across frames but never needs a render. */
   const anim = useRef({
@@ -751,10 +728,13 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
     prepW: 0,
     prepForehand: 1,
     yaw: 0,
+    backwards: false,
+    /** How far the arms are taken up with a shot, prepared or played. */
+    engaged: 0,
     lastSwing: 0,
     wasServing: false,
     wasCelebrating: false,
-    shot: null as THREE.AnimationAction | null,
+    shot: null as Layered | null,
     shotLeft: 0,
     shotW: 0,
     /** How far the at-ease pose is blended in; null until the first drive. */
@@ -765,12 +745,14 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
   /** Play a one-shot clip (a swing or the celebration) from `at` seconds. */
   const startShot = (name: string, at: number) => {
     const s = anim.current;
-    const action = rig.oneShots[name];
-    if (s.shot && s.shot !== action) s.shot.weight = 0;
-    action.reset();
-    action.time = at;
-    action.play();
-    s.shot = action;
+    const layers = rig.oneShots[name];
+    if (s.shot && s.shot !== layers) both(s.shot, (a) => (a.weight = 0));
+    both(layers, (a) => {
+      a.reset();
+      a.time = at;
+      a.play();
+    });
+    s.shot = layers;
     s.shotLeft = SWING_HOLD[name];
     // Strike instantly: a fade-in would smear the contact frame. The
     // celebration eases in instead.
@@ -803,8 +785,10 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
       const target = s.shotLeft > 0.18 ? 1 : 0;
       s.shotW = approach(s.shotW, target, target ? 14 : 10, delta);
       if (s.shotLeft <= 0 && s.shotW < 0.02) {
-        s.shot.stop();
-        s.shot.weight = 0;
+        both(s.shot, (a) => {
+          a.stop();
+          a.weight = 0;
+        });
         s.shot = null;
         s.shotW = 0;
       }
@@ -820,32 +804,45 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
     s.prepW = approach(s.prepW, s.shot ? 0 : incoming * 0.85, 7, delta);
     if (drive) s.prepForehand = approach(s.prepForehand, drive.ballSide >= 0 ? 1 : 0, 8, delta);
 
-    // Turn toward where we run; face the net to hit, wait and celebrate.
+    // Turn toward where we run, and stay turned while hitting on the run: the
+    // legs follow the feet and the waist brings the arms back to the net.
+    s.engaged = approach(s.engaged, Math.max(s.shot ? 1 : 0, incoming), 12, delta);
     let targetYaw = 0;
-    let runDirection = 1;
-    if (speed > 0.6 && !s.shot && s.prepW < 0.5) {
+    if (speed > 0.5) {
       targetYaw = wrapAngle(Math.atan2(-vx, -vz) - baseYaw);
-      // Running backwards: keep facing the net and backpedal instead.
-      if (Math.abs(targetYaw) > 2.1) {
-        targetYaw = wrapAngle(targetYaw + Math.PI);
-        runDirection = -1;
-      }
-      // Sidesteps over short distances stay mostly square to the net.
-      targetYaw *= THREE.MathUtils.smoothstep(speed, 0.6, 3.5);
+      // Running backwards: keep facing the net and backpedal instead. The gap
+      // between the two limits stops a diagonal run flipping back and forth.
+      s.backwards = Math.abs(targetYaw) > (s.backwards ? 1.9 : 2.2);
+      if (s.backwards) targetYaw = wrapAngle(targetYaw + Math.PI);
+      const limit = THREE.MathUtils.lerp(Math.PI, SHOT_LEG_YAW, s.engaged);
+      targetYaw = THREE.MathUtils.clamp(targetYaw, -limit, limit);
+      // Small steps stay mostly square to the net.
+      targetYaw *= THREE.MathUtils.smoothstep(speed, 0.5, 2);
     }
-    s.yaw += wrapAngle(targetYaw - s.yaw) * (1 - Math.exp(-(s.shot ? 20 : 9) * delta));
+    s.yaw += wrapAngle(targetYaw - s.yaw) * (1 - Math.exp(-10 * delta));
     if (turn.current) turn.current.rotation.y = s.yaw;
 
-    // Weights always sum to one, so the mixer never blends toward the T-pose.
+    // Each layer's weights sum to one, so the mixer never blends toward the
+    // T-pose. The arms give way to a shot; the legs only do so standing still,
+    // or a player hitting on the run would glide over the court.
     const base = 1 - s.shotW;
     const prep = base * s.prepW;
     const move = base - prep;
-    rig.idle.weight = move * (1 - s.runW);
-    rig.run.weight = move * s.runW;
-    rig.run.timeScale = runDirection * THREE.MathUtils.clamp(speed / 4.2, 0.7, 1.7);
-    rig.prepForehand.weight = prep * s.prepForehand;
-    rig.prepBackhand.weight = prep * (1 - s.prepForehand);
-    if (s.shot) s.shot.weight = s.shotW;
+    const planted = 1 - s.runW;
+    rig.idle.body.weight = move * planted;
+    rig.idle.legs.weight = move * planted;
+    rig.run.body.weight = move * s.runW;
+    rig.run.legs.weight = s.runW;
+    const rate = (s.backwards ? -1 : 1) * THREE.MathUtils.clamp(speed / RUN_CLIP_SPEED, 0.6, 2.1);
+    both(rig.run, (a) => (a.timeScale = rate));
+    rig.prepForehand.body.weight = prep * s.prepForehand;
+    rig.prepForehand.legs.weight = prep * s.prepForehand * planted;
+    rig.prepBackhand.body.weight = prep * (1 - s.prepForehand);
+    rig.prepBackhand.legs.weight = prep * (1 - s.prepForehand) * planted;
+    if (s.shot) {
+      s.shot.body.weight = s.shotW;
+      s.shot.legs.weight = s.shotW * planted;
+    }
 
     // Torso and head size are applied on top of the animation. Undo last
     // frame's factors first: when a clip writes the bone's scale this is
@@ -857,7 +854,23 @@ export function PlayerModel({ color, avatar, baseYaw }: Props): React.ReactEleme
       extras.head?.scale.divideScalar(applied.head);
     }
 
+    // The mixer skips bones whose clip value did not change, so last frame's
+    // turns have to be taken off first or they would add up.
+    untwisted.current.forEach((q, bone) => bone.quaternion.copy(q));
     rig.mixer.update(delta);
+    const twist = (bone: THREE.Object3D | null, angle: number) => {
+      if (!bone) return;
+      const kept = untwisted.current.get(bone);
+      if (kept) kept.copy(bone.quaternion);
+      else untwisted.current.set(bone, bone.quaternion.clone());
+      // These bones stand upright, so their own Y axis is the way up.
+      bone.rotateY(angle);
+    };
+    const waist = -s.yaw * SHOT_WAIST * s.engaged;
+    twist(rig.spine, waist * 0.5);
+    twist(rig.chest, waist * 0.5);
+    // Running freely, the eyes stay on the court ahead.
+    twist(rig.head, THREE.MathUtils.clamp(-s.yaw * 0.6, -0.8, 0.8) * (1 - s.engaged));
 
     // At ease, for cutscenes: blended over the clips, giving way to a cheer.
     if (drive) {

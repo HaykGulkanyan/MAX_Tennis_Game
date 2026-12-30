@@ -28,6 +28,7 @@ import * as THREE from 'three'
 import { sampleExcitement } from './crowdMood'
 
 import { COURT } from '../game/constants'
+import { HEAD_Y, SHOULDER_Y, bodyGeometry, headGeometry } from './spectator'
 
 /* ------------------------------------------------------------------ *
  * Layout
@@ -62,8 +63,8 @@ const COLORS = {
   skin: ['#f1c9a5', '#d9a77e', '#b07a52', '#8a5a3b', '#5e3d29'],
   /** Bright, varied shirts so the crowd reads as people, not texture. */
   shirts: [
-    '#e8503a', '#2f7fe8', '#37b46b', '#f0b429', '#9b5de5', '#16b3ac',
-    '#f4f7fa', '#ff8a1f', '#d6336c', '#1f2937', '#c8f24a', '#4dabf7',
+    '#f4f7fa', '#f4f7fa', '#e9e4d8', '#c9d3df', '#33415c', '#1f2937', '#4b5a72',
+    '#d8473a', '#2f6fd0', '#3a9a63', '#e5ab36', '#7f59b8', '#e07a34', '#c44569', '#5aa9e6',
   ],
   pole: '#5b6878',
   lampHousing: '#2a323c',
@@ -106,7 +107,7 @@ type Step = {
  * The row axis is the spectator's left-right, which is the way their arms
  * spread when they cheer.
  */
-type Seat = { x: number; y: number; z: number; along: 'x' | 'z' }
+type Seat = { x: number; y: number; z: number; along: 'x' | 'z'; /** Turn that faces the court. */ yaw: number }
 
 /**
  * Build the stepped stands and the seats on them.
@@ -135,7 +136,7 @@ function buildStands(wallHalfX: number, wallHalfZ: number, colors: readonly [str
         color,
       })
       for (let z = -endStart + SEAT_PITCH / 2; z < endStart; z += SEAT_PITCH) {
-        seats.push({ x: sign * (sideStart + mid + 0.1), y: top, z, along: 'z' })
+        seats.push({ x: sign * (sideStart + mid + 0.1), y: top, z, along: 'z', yaw: -sign * (Math.PI / 2) })
       }
     }
 
@@ -148,7 +149,7 @@ function buildStands(wallHalfX: number, wallHalfZ: number, colors: readonly [str
         color,
       })
       for (let x = -halfWidth + SEAT_PITCH / 2; x < halfWidth; x += SEAT_PITCH) {
-        seats.push({ x, y: top, z: sign * (endStart + mid + 0.1), along: 'x' })
+        seats.push({ x, y: top, z: sign * (endStart + mid + 0.1), along: 'x', yaw: sign > 0 ? Math.PI : 0 })
       }
     }
   }
@@ -162,18 +163,13 @@ function buildStands(wallHalfX: number, wallHalfZ: number, colors: readonly [str
  * Crowd
  * ------------------------------------------------------------------ */
 
-/** Body: a capsule. Head: a sphere. Shared by every spectator. */
-const BODY_RADIUS = 0.22
-const BODY_LENGTH = 0.42
-const HEAD_RADIUS = 0.15
-const BODY_HALF = BODY_RADIUS + BODY_LENGTH / 2
 /** Arms: thin capsules, raised in a V when cheering. */
 const ARM_RADIUS = 0.05
 const ARM_LENGTH = 0.38
 /** How far out from vertical the raised arms lean. */
 const ARM_SPREAD = 0.45
 /** Shoulder offset from the body's centre line, along the row. */
-const SHOULDER_OFFSET = 0.13
+const SHOULDER_OFFSET = 0.16
 /**
  * How far below "raised" a lowered arm sits. Far enough that the whole arm is
  * hidden inside the body, so a calm crowd shows no extra geometry.
@@ -197,14 +193,15 @@ const TY = 13
  * writes per person per frame instead of rebuilding ~6,000 matrices, so the
  * animated crowd costs about what the static one did.
  */
-function Crowd({ seats }: { seats: Seat[] }): React.ReactElement {
+function Crowd({ seats, stand }: { seats: Seat[]; stand: number }): React.ReactElement {
+  const shapes = useMemo(() => ({ body: bodyGeometry(), head: headGeometry() }), [])
   const bodies = useRef<THREE.InstancedMesh>(null)
   const heads = useRef<THREE.InstancedMesh>(null)
   const arms = useRef<THREE.InstancedMesh>(null)
 
   // Decide who is in which seat once, from the fixed seed.
   const people = useMemo(() => {
-    const random = seededRandom(20261014)
+    const random = seededRandom(20261014 + stand * 977)
     return seats
       .filter(() => random() < OCCUPANCY)
       .map((seat) => ({
@@ -215,13 +212,16 @@ function Crowd({ seats }: { seats: Seat[] }): React.ReactElement {
         scale: 0.9 + random() * 0.2,
         shirt: COLORS.shirts[Math.floor(random() * COLORS.shirts.length)],
         skin: COLORS.skin[Math.floor(random() * COLORS.skin.length)],
+        // Not everyone looks straight ahead.
+        turn: seat.yaw + (random() - 0.5) * 0.35,
+        glance: (random() - 0.5) * 0.7,
         // Each fan bounces at their own pace and phase, and some are more into
         // it than others, so a cheer ripples instead of moving in lockstep.
         phase: random() * Math.PI * 2,
         pace: 7 + random() * 4,
         enthusiasm: 0.35 + random() * 0.65,
       }))
-  }, [seats])
+  }, [seats, stand])
 
   /** Rest heights, so each frame can write absolute positions. */
   const rest = useMemo(() => {
@@ -230,10 +230,10 @@ function Crowd({ seats }: { seats: Seat[] }): React.ReactElement {
     const arm = new Float32Array(people.length)
     people.forEach((person, i) => {
       const s = person.scale
-      body[i] = person.y + BODY_HALF * s
-      head[i] = person.y + (BODY_HALF * 2 + HEAD_RADIUS * 0.8) * s
+      body[i] = person.y
+      head[i] = person.y + HEAD_Y * s
       // Centre of a raised arm, just above the shoulder.
-      arm[i] = person.y + (BODY_HALF * 2 - 0.08) * s + (ARM_LENGTH / 2) * s
+      arm[i] = person.y + SHOULDER_Y * s + (ARM_LENGTH / 2) * s
     })
     return { body, head, arm }
   }, [people])
@@ -253,11 +253,11 @@ function Crowd({ seats }: { seats: Seat[] }): React.ReactElement {
       const z = person.z + person.jitterZ
       const s = person.scale
 
-      matrix.makeScale(s, s, s).setPosition(x, rest.body[i], z)
+      matrix.makeScale(s, s, s).premultiply(rotation.makeRotationY(person.turn)).setPosition(x, rest.body[i], z)
       body.setMatrixAt(i, matrix)
       body.setColorAt(i, color.set(person.shirt))
 
-      matrix.makeScale(s, s, s).setPosition(x, rest.head[i], z)
+      matrix.makeScale(s, s, s).premultiply(rotation.makeRotationY(person.turn + person.glance)).setPosition(x, rest.head[i], z)
       head.setMatrixAt(i, matrix)
       head.setColorAt(i, color.set(person.skin))
 
@@ -296,7 +296,7 @@ function Crowd({ seats }: { seats: Seat[] }): React.ReactElement {
     if (!body || !head || !arm) return
 
     const t = state.clock.elapsedTime
-    const mood = sampleExcitement(delta)
+    const mood = sampleExcitement(stand === 0 ? delta : 0)
     const bodyM = body.instanceMatrix.array as Float32Array
     const headM = head.instanceMatrix.array as Float32Array
     const armM = arm.instanceMatrix.array as Float32Array
@@ -331,33 +331,24 @@ function Crowd({ seats }: { seats: Seat[] }): React.ReactElement {
     armsUp.current = mood > 0
   })
 
-  /*
-   * frustumCulled is off because an InstancedMesh is culled by its base
-   * geometry's bounds, which sit at the origin; the crowd surrounds the court,
-   * so culling by those bounds could drop the whole crowd from view at once.
-   */
+  // Each stand is culled as a whole: its bounds are measured over all its people.
   return (
     <>
       <instancedMesh
         ref={bodies}
-        args={[undefined, undefined, people.length]}
-        frustumCulled={false}
+        args={[shapes.body, undefined, people.length]}
       >
-        <capsuleGeometry args={[BODY_RADIUS, BODY_LENGTH, 2, 8]} />
-        <meshLambertMaterial />
+        <meshLambertMaterial vertexColors />
       </instancedMesh>
       <instancedMesh
         ref={heads}
-        args={[undefined, undefined, people.length]}
-        frustumCulled={false}
+        args={[shapes.head, undefined, people.length]}
       >
-        <sphereGeometry args={[HEAD_RADIUS, 8, 6]} />
-        <meshLambertMaterial />
+        <meshLambertMaterial vertexColors />
       </instancedMesh>
       <instancedMesh
         ref={arms}
         args={[undefined, undefined, people.length * 2]}
-        frustumCulled={false}
       >
         <capsuleGeometry args={[ARM_RADIUS, ARM_LENGTH, 1, 5]} />
         <meshLambertMaterial />
@@ -411,6 +402,9 @@ function Floodlight({ x, z }: { x: number; z: number }): React.ReactElement {
  */
 function UmpireChair({ x }: { x: number }): React.ReactElement {
   const seatY = 1.9
+  const shapes = useMemo(() => ({ body: bodyGeometry(), head: headGeometry() }), [])
+  /** Facing the court. */
+  const yaw = x > 0 ? -Math.PI / 2 : Math.PI / 2
   return (
     <group position={[x, 0, 0]} ref={freezeTransform}>
       {[-0.35, 0.35].flatMap((dx) =>
@@ -431,13 +425,11 @@ function UmpireChair({ x }: { x: number }): React.ReactElement {
         <meshStandardMaterial color={COLORS.chair} roughness={0.6} />
       </mesh>
       {/* The umpire. */}
-      <mesh position={[0, seatY + 0.42, 0]} castShadow ref={freezeTransform}>
-        <capsuleGeometry args={[0.22, 0.4, 3, 8]} />
-        <meshStandardMaterial color={COLORS.umpireShirt} roughness={0.8} />
+      <mesh geometry={shapes.body} position={[0, seatY - 0.14, 0]} rotation={[0, yaw, 0]} castShadow ref={freezeTransform}>
+        <meshLambertMaterial color={COLORS.umpireShirt} vertexColors />
       </mesh>
-      <mesh position={[0, seatY + 0.92, 0]} ref={freezeTransform}>
-        <sphereGeometry args={[0.15, 10, 8]} />
-        <meshStandardMaterial color={COLORS.skin[1]} roughness={0.8} />
+      <mesh geometry={shapes.head} position={[0, seatY - 0.14 + HEAD_Y, 0]} rotation={[0, yaw, 0]} ref={freezeTransform}>
+        <meshLambertMaterial color={COLORS.skin[1]} vertexColors />
       </mesh>
     </group>
   )
@@ -453,6 +445,12 @@ export function Stadium({ wallHalfX, wallHalfZ, standColors }: Props): React.Rea
     [wallHalfX, wallHalfZ, standColors],
   )
 
+  // One crowd per stand, so the stands behind the camera are not drawn at all.
+  const stands = useMemo(() => {
+    const at = (seat: Seat) => (seat.along === 'z' ? (seat.x < 0 ? 0 : 1) : seat.z < 0 ? 2 : 3)
+    return [0, 1, 2, 3].map((i) => seats.filter((seat) => at(seat) === i))
+  }, [seats])
+
   return (
     <group>
       {steps.map((step, i) => (
@@ -462,7 +460,9 @@ export function Stadium({ wallHalfX, wallHalfZ, standColors }: Props): React.Rea
         </mesh>
       ))}
 
-      <Crowd seats={seats} />
+      {stands.map((people, i) => (
+        <Crowd key={i} seats={people} stand={i} />
+      ))}
 
       {[-1, 1].flatMap((sx) =>
         [-1, 1].map((sz) => (

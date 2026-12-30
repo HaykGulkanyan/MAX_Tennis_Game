@@ -489,3 +489,15 @@ of them will probably break rallies, so re-run `npm run check:sim` after tuning.
 Handicapping a test opponent by movement *speed* does not work: there is over a
 second between shots, so even a slow player always arrives in time. To make a
 test player miss, offset the spot they run to (see check 21).
+
+## Line calls, saving and the new look (after Phase 7)
+
+- **Calls** live in `src/game/lineCall.ts`: one rule for serves and rallies, "any part of the ball over any part of the line is in". The simulation judges the exact point of contact, not where the ball is at the end of the tick (that was up to 45 cm further on, and made 27% of "out" calls wrong). `npm run check:calls` compares every landing in whole matches with the true one.
+- **Bird's-eye check**: close calls set `snapshot.review`, which also lengthens the pause, so both players online see it. Against the computer, B checks any ball or skips the check. The view is `src/scene/LineCheck.tsx`, the words `src/ui/LineCheckPanel.tsx`. There is no check after the last point of a match.
+- **Pause menu**: Esc. Online it does not pause.
+- **Saving**: matches against the computer save after every point (`src/state/matchSave.ts`), one quick and one career match. A career match can only be resumed while the career is still at the same moment (`careerKey`). Careers also have three slots (`SaveManager.saveSlot`). `npm run check:saves`.
+- **Crowd**: `src/scene/spectator.ts`. Keep it light: over a thousand are drawn, one instanced crowd per stand so hidden stands are skipped.
+- **Court grain, wear and the net** are drawn in code in `src/scene/textures.ts`.
+- **Bots**: the first read of a shot always counts, however late (`hasRead` in `src/game/ai.ts`); before, easy stood still on about 42% of the balls it had to run for. The match seed is mixed into the bot's randomness so misreads differ from match to match. `npm run check:ai` compares both sides.
+- **Running**: in `src/scene/PlayerModel.tsx` the legs keep running while the waist turns the upper body to prepare. Some foot slide remains because there is only one run clip; a side-step clip made in Blender would remove it.
+- **Character mesh repairs** (shirt seams, beards, headband) are made once at load in `src/scene/playerMesh.ts`. Hands, eyelids and the afro, spiky and ponytail hair still need Blender.

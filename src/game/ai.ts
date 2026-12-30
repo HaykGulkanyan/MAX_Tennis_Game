@@ -28,13 +28,14 @@
  *
  * Randomness comes from a seeded mulberry32 generator kept in the closure
  * rather than `Math.random()`. The AI only ever runs on the host so global
- * randomness would not break network determinism, but a fixed seed means a
- * misbehaving bot replays identically while debugging, which is worth the
- * fifteen lines.
+ * randomness would not break network determinism, but a seed taken from the
+ * match means a misbehaving bot replays identically while debugging, which is
+ * worth the fifteen lines.
  */
 
 import { COURT, PHYSICS, PLAYER, TICK } from './constants';
 import { bounceFor, gravityFor, SPIN_AFTER_BOUNCE } from './ballPhysics';
+import { callRally } from './lineCall';
 import { IDEAL_CONTACT, serviceBoxHalf } from './simulation';
 import type { ShotType } from './rules';
 import type { Difficulty, GameSnapshot, PlayerInput, PlayerSide } from './types';
@@ -132,7 +133,7 @@ type Tuning = {
 
 const TUNING: Record<Difficulty, Tuning> = {
   easy: {
-    reactionDelay: 0.5,
+    reactionDelay: 0.65,
     retargetInterval: 0.45,
     predictionError: 1.9,
     aimAggression: 0.15,
@@ -224,7 +225,7 @@ type Intercept = {
   time: number;
   /**
    * Where the ball is predicted to bounce for the first time, which is the
-   * point `isInBounds` judges. Null when it has already bounced.
+   * point the line call judges. Null when it has already bounced.
    */
   landing: { x: number; z: number } | null;
 };
@@ -345,7 +346,8 @@ export function createAi(
   };
 
   // Seed from the difficulty and side so two AIs of the same difficulty do not
-  // roll identical shots in lockstep, while each stays reproducible run to run.
+  // roll identical shots in lockstep. The match's own seed is mixed in on the
+  // first tick (see `seeded`), so each match stays reproducible.
   // `difficulty.length` alone is a poor mixer ("easy" and "hard" are both 4),
   // so hash the characters.
   let difficultyHash = 0x811c9dc5;
@@ -355,6 +357,12 @@ export function createAi(
   }
   const seedBase = (0x9e3779b9 ^ Math.imul(side + 1, 0x85ebca6b) ^ difficultyHash) >>> 0;
   let random = mulberry32(seedBase);
+  /**
+   * Whether the match's seed has been mixed in yet. Without it every match
+   * opened with the very same misreads, so a bot that happened to drift to one
+   * side on its first few balls neglected the other side in every match.
+   */
+  let seeded = false;
 
   let seq = 0;
   /** Where we are currently walking to, in world coordinates. */
@@ -378,6 +386,8 @@ export function createAi(
   let lazyThisShot = false;
   /** Set once the ball is too close to keep adjusting; cleared on the next shot. */
   let committed = false;
+  /** Whether this shot has been read at all yet; nobody commits before that. */
+  let hasRead = false;
   /** The shot planned for the coming contact. */
   let plannedShot: ShotType = 'topspin';
   /** Following this point's serve to the net. */
@@ -399,6 +409,7 @@ export function createAi(
     serveArmed = false;
     lazyThisShot = false;
     committed = false;
+    hasRead = false;
     plannedShot = 'topspin';
     rushing = false;
   }
@@ -488,19 +499,13 @@ export function createAi(
     }
 
     // Letting a ball go is a real tennis skill, and skipping it is expensive:
-    // `isInBounds` judges only the first bounce, so a ball heading long is a
-    // free point, but running it down and returning it hands that point back.
-    // Judge the call against a margin, so a weak AI misreads the close ones and
-    // plays balls it should have left; a strong AI trusts a narrower margin.
+    // only the first bounce is judged, so a ball heading long is a free point,
+    // but running it down and returning it hands that point back. The umpire's
+    // own rule decides, so a ball that will touch the line is never left. The
+    // margin on top makes a weak AI misread the close ones and play balls it
+    // should have left; a strong AI trusts a narrower margin.
     if (intercept.landing) {
-      const margin = tuning.outMargin;
-      const goingWide = Math.abs(intercept.landing.x) > COURT.halfWidth + margin;
-      const goingLong = Math.abs(intercept.landing.z) > COURT.halfLength + margin;
-      if (
-        Number.isFinite(intercept.landing.x) &&
-        Number.isFinite(intercept.landing.z) &&
-        (goingWide || goingLong)
-      ) {
+      if (callRally(intercept.landing.x, intercept.landing.z).margin > tuning.outMargin) {
         // Shadow the ball laterally rather than returning to centre, so a bad
         // read can still be rescued if it drops in after all.
         targetX = clamp(intercept.landing.x, -COURT.halfWidth, COURT.halfWidth);
@@ -512,10 +517,16 @@ export function createAi(
     // Once the ball is nearly here, stop fiddling with the feet and play
     // whatever position we are in. See `commitWindow`: without this the endless
     // re-solves wash out the prediction error entirely and the AI is perfect.
-    if (intercept.time <= tuning.commitWindow) {
+    //
+    // The first read always counts, however late. A hard shot arrives sooner
+    // than a slow AI's reaction plus its commit window, and committing with no
+    // read left it rooted to the spot while the ball went past.
+    const hurried = intercept.time <= tuning.commitWindow;
+    if (hurried) {
       committed = true;
-      return;
+      if (hasRead) return;
     }
+    hasRead = true;
 
     // Prediction error is the difficulty knob that actually bites. Scale it up
     // slightly when the ball is still far out, so a weak AI commits early to a
@@ -527,6 +538,12 @@ export function createAi(
     const limitX = COURT.halfWidth + COURT.runoffX;
 
     targetX = clamp(finite(intercept.x + errorX, ready.x), -limitX, limitX);
+    if (hurried) {
+      // Caught out by pace: it runs the right way but pulls up short, by more
+      // the earlier this AI stops adjusting. That is what a hard shot wins.
+      const from = finite(snapshot.players[controlled].position.x, 0);
+      targetX = from + (finite(intercept.x, ready.x) - from) * (1 - tuning.commitWindow * random());
+    }
 
     // Stand a little behind the ball rather than on top of it: `canReachBall`
     // refuses anything more than `netReach` in front of the player, so being
@@ -569,6 +586,11 @@ export function createAi(
     // A tick going backwards means the match restarted underneath us.
     if (snapshot.tick < lastSeenTick) resetState(controlled);
     lastSeenTick = snapshot.tick;
+
+    if (!seeded) {
+      random = mulberry32((seedBase ^ Math.imul(finite(snapshot.rng, 0) + 1, 0x9e3779b1)) >>> 0);
+      seeded = true;
+    }
 
     const ready = readyPosition(controlled);
 
@@ -662,6 +684,7 @@ export function createAi(
         // choice holds for the whole shot instead of flickering per tick.
         lazyThisShot = random() < tuning.lazyRecoveryChance;
         committed = false;
+        hasRead = false;
       }
     }
 
@@ -769,6 +792,7 @@ export function createAi(
     seq = 0;
     // Rewind the PRNG too, so a restarted match replays identically.
     random = mulberry32(seedBase);
+    seeded = false;
   };
 
   return controller;

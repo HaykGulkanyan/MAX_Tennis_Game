@@ -12,6 +12,7 @@ import { displayName } from '../../career/career';
 import { useCareer } from '../../career/useCareer';
 import { useStore } from '../../state/store';
 import type { CutsceneSettings, SoundSettings, StoryLength } from '../../state/store';
+import { SaveGames } from '../career/SaveGames';
 import { CourtLines, PageTitle } from './chrome';
 import type { SiteActions } from './chrome';
 
@@ -57,6 +58,8 @@ export function SettingsPage(props: { actions: SiteActions }): React.ReactElemen
   const setCutscene = useStore((s) => s.setCutscene);
   const career = useCareer((s) => s.career);
   const remove = useCareer((s) => s.remove);
+  const lineCheck = useStore((s) => s.lineCheck);
+  const setLineCheck = useStore((s) => s.setLineCheck);
   const [confirm, setConfirm] = useState(false);
 
   return (
@@ -121,6 +124,30 @@ export function SettingsPage(props: { actions: SiteActions }): React.ReactElemen
                   {c.label}
                 </button>
               ))}
+            </div>
+          </section>
+
+          <section className="st-card set-card" aria-labelledby="set-lines">
+            <h2 id="set-lines" className="st-card-title">
+              Line check
+            </h2>
+            <div className="st-switch-row">
+              <span>
+                <span className="st-strong">Bird&rsquo;s-eye check of close calls</span>
+                <span className="st-muted st-small st-block">
+                  Shows from above whether the ball touched the line. Against the computer, B checks any ball.
+                </span>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={lineCheck}
+                aria-label="Bird's-eye check of close calls"
+                className={`st-switch ${lineCheck ? 'is-on' : ''}`}
+                onClick={() => setLineCheck(!lineCheck)}
+              >
+                <span />
+              </button>
             </div>
           </section>
 
@@ -236,7 +263,7 @@ export function SettingsPage(props: { actions: SiteActions }): React.ReactElemen
 
           <section className="st-card set-card" aria-labelledby="set-save">
             <h2 id="set-save" className="st-card-title">
-              Career save
+              Save games
             </h2>
             {career ? (
               <>
@@ -282,6 +309,7 @@ export function SettingsPage(props: { actions: SiteActions }): React.ReactElemen
                 </div>
               </>
             )}
+            <SaveGames />
           </section>
         </div>
       </div>

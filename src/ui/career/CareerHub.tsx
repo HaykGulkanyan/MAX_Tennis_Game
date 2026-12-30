@@ -19,6 +19,8 @@ import { Portrait } from '../portraits';
 import { CityMap } from '../world/CityMap';
 import { Phone } from '../world/Phone';
 import { Place } from '../world/Place';
+import { ResumeMatch } from '../ResumeMatch';
+import { SaveGames } from './SaveGames';
 import { XpBar } from './controls';
 
 function StoryBanner(props: { career: Career; onStory: () => void }): React.ReactElement {
@@ -54,6 +56,7 @@ export function CareerHub(props: {
   onCollection: () => void;
   onMenu: () => void;
   onNewCareer: () => void;
+  onResumeMatch: (kind: 'ai' | 'career') => void;
 }): React.ReactElement | null {
   const career = useCareer((s) => s.career);
   const saved = useCareer((s) => s.saved);
@@ -62,6 +65,7 @@ export function CareerHub(props: {
   const place = useCareer((s) => s.place);
   const setPlace = useCareer((s) => s.setPlace);
   const [phone, setPhone] = useState(false);
+  const [saves, setSaves] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   if (!career) return null;
 
@@ -134,6 +138,7 @@ export function CareerHub(props: {
         />
       ) : (
         <>
+          <ResumeMatch kind="career" onResume={props.onResumeMatch} />
           <StoryBanner career={career} onStory={props.onStory} />
           <CityMap
             career={career}
@@ -162,6 +167,9 @@ export function CareerHub(props: {
               </span>
             ) : (
               <>
+                <button type="button" className="hub-tab" onClick={() => setSaves(true)}>
+                  Save / load game
+                </button>
                 <button type="button" className="hub-tab hub-tab-quiet" onClick={props.onNewCareer}>
                   New career
                 </button>
@@ -187,6 +195,17 @@ export function CareerHub(props: {
         Phone
         {unread > 0 && <span className="hub-dot">{unread}</span>}
       </button>
+      {saves && (
+        <div className="pm" role="dialog" aria-modal="true" aria-labelledby="sg-title">
+          <div className="pm-card pm-wide">
+            <h2 id="sg-title" className="pm-title">Save games</h2>
+            <SaveGames />
+            <button type="button" className="pm-btn" onClick={() => setSaves(false)}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
       {phone && <Phone career={career} onClose={() => setPhone(false)} />}
     </div>
   );

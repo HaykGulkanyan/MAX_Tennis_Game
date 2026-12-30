@@ -1,8 +1,9 @@
 /**
  * Saving and loading careers.
  *
- * One career slot (a story game has one protagonist), written twice: the main
- * key and a backup of the previous good save. Loading tries the main copy,
+ * The career being played is saved by itself, written twice: the main key and a
+ * backup of the previous good save. Beside it are three slots the player saves
+ * to and loads from by hand. Loading tries the main copy,
  * then the backup, and repairs whatever it finds through `sanitizeCareer`, so a
  * corrupted or half-written save never locks the player out of their career.
  *
@@ -14,6 +15,9 @@ import type { Career } from './career';
 
 export const SAVE_KEY = 'maxtennis.career.v1';
 export const BACKUP_KEY = 'maxtennis.career.v1.backup';
+
+export const SLOTS = [1, 2, 3] as const;
+const slotKey = (slot: number) => `maxtennis.career.slot.${slot}`;
 
 export type KeyValueStorage = {
   getItem(key: string): string | null;
@@ -99,6 +103,19 @@ export class SaveManager {
   delete(): void {
     this.storage.removeItem(SAVE_KEY);
     this.storage.removeItem(BACKUP_KEY);
+  }
+
+  /** The careers in the hand-saved slots, in order; null for an empty or unreadable one. */
+  slots(): (Career | null)[] {
+    return SLOTS.map((slot) => parse(this.storage.getItem(slotKey(slot))));
+  }
+
+  saveSlot(slot: number, career: Career): boolean {
+    return this.write(slotKey(slot), { ...career, updatedAt: new Date().toISOString() });
+  }
+
+  deleteSlot(slot: number): void {
+    this.storage.removeItem(slotKey(slot));
   }
 
   private write(key: string, career: Career): boolean {

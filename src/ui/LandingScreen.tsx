@@ -32,6 +32,7 @@ export function LandingScreen(props: {
   onJoinRoom: (code: string) => void;
   onNewCareer: () => void;
   onContinueCareer: () => void;
+  onResumeMatch: (kind: 'ai' | 'career') => void;
 }): React.ReactElement {
   const page = useStore((s) => s.menuPage);
   const setMenuPage = useStore((s) => s.setMenuPage);
@@ -69,6 +70,7 @@ export function LandingScreen(props: {
     onJoinRoom: props.onJoinRoom,
     onNewCareer: props.onNewCareer,
     onContinueCareer: props.onContinueCareer,
+    onResumeMatch: props.onResumeMatch,
   };
 
   const pickPlayer = (id: string) => {

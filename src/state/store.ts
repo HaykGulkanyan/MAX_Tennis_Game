@@ -17,6 +17,7 @@ import type { EntranceInfo } from '../ui/cinema/Entrance';
 import type { Pressure } from '../game/pressure';
 import { create } from 'zustand';
 import type {
+  LineCall,
   CameraMode,
   ConnectionStatus,
   Difficulty,
@@ -51,6 +52,10 @@ export type MatchDetail = {
   stats: [SideStats, SideStats];
   surface: Surface;
   setsToWin: number;
+  /** Where the shot that ended the point landed, while it can be checked. */
+  call: LineCall | null;
+  /** The bird's-eye check is on screen. */
+  review: boolean;
 };
 
 export const EMPTY_DETAIL: MatchDetail = {
@@ -63,6 +68,8 @@ export const EMPTY_DETAIL: MatchDetail = {
   stats: [{ ...EMPTY_STATS }, { ...EMPTY_STATS }],
   surface: 'hard',
   setsToWin: 1,
+  call: null,
+  review: false,
 };
 
 export type UiScreen =
@@ -108,6 +115,8 @@ export type StoreState = {
   setSound: (sound: Partial<SoundSettings>) => void;
   /** The opening film and the walk-on before matches. */
   cinematics: boolean;
+  /** Show the bird's-eye line check after close calls. */
+  lineCheck: boolean;
   setCinematics: (on: boolean) => void;
   /** The opening film is showing. */
   opening: boolean;
@@ -189,6 +198,7 @@ export type StoreState = {
   setCameraMode: (cameraMode: CameraMode) => void;
   cycleCameraMode: () => void;
   setUmpireVoice: (on: boolean) => void;
+  setLineCheck: (on: boolean) => void;
   /** Update this client's profile; it is remembered between visits. */
   setProfile: (profile: Partial<PlayerProfile>) => void;
   /** Change part of this client's look. */
@@ -337,6 +347,15 @@ function loadCinematics(): boolean {
   }
 }
 
+const LINE_CHECK_KEY = 'maxtennis.lineCheck';
+function loadLineCheck(): boolean {
+  try {
+    return window.localStorage.getItem(LINE_CHECK_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
 const OPENING_KEY = 'maxtennis.openingSeen';
 /** Once per visit, and never in the way of an invite link. */
 function openingDue(): boolean {
@@ -352,6 +371,7 @@ function openingDue(): boolean {
 const initial = {
   sound: typeof window === 'undefined' ? { ...DEFAULT_SOUND } : loadSound(),
   cinematics: typeof window === 'undefined' ? true : loadCinematics(),
+  lineCheck: typeof window === 'undefined' ? true : loadLineCheck(),
   opening: typeof window === 'undefined' ? false : openingDue(),
   entrance: null as EntranceInfo | null,
   screen: 'menu' as UiScreen,
@@ -402,6 +422,14 @@ export const useStore = create<StoreState>((set) => ({
       }
       return { sound };
     }),
+  setLineCheck: (lineCheck) => {
+    try {
+      window.localStorage.setItem(LINE_CHECK_KEY, lineCheck ? 'on' : 'off');
+    } catch {
+      // Not remembered, but still applies for this visit.
+    }
+    set({ lineCheck });
+  },
   setCinematics: (cinematics) => {
     try {
       window.localStorage.setItem(CINEMATICS_KEY, cinematics ? 'on' : 'off');
@@ -531,6 +559,7 @@ export const useStore = create<StoreState>((set) => ({
       umpireVoice: s.umpireVoice,
       sound: s.sound,
       cinematics: s.cinematics,
+      lineCheck: s.lineCheck,
       opening: s.opening,
       format: s.format,
       quickAs: s.quickAs,

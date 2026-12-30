@@ -23,6 +23,7 @@ export type SiteActions = {
   /** Career: build a new player, or go back to the saved one. */
   onNewCareer: () => void;
   onContinueCareer: () => void;
+  onResumeMatch: (kind: 'ai' | 'career') => void;
 };
 
 const PAGES: { id: MenuPage; label: string }[] = [

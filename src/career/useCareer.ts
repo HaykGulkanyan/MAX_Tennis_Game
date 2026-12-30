@@ -59,7 +59,14 @@ export type CareerState = {
   lastMission: MissionSummary | null;
   /** What the story does after the rewards screen: another round, or the outro. */
   storyStep: StoryStep | null;
+  /** The hand-saved careers, by slot. */
+  slots: (Career | null)[];
 
+  /** Copy the career into a slot; false if the browser refused. */
+  saveSlot: (slot: number) => boolean;
+  /** Go back to a slot's career; false if there is nothing readable in it. */
+  loadSlot: (slot: number) => boolean;
+  deleteSlot: (slot: number) => void;
   load: () => void;
   create: (input: NewCareerInput) => Career;
   remove: () => void;
@@ -119,6 +126,36 @@ export const useCareer = create<CareerState>((set, get) => {
     matchKind: 'free',
     lastMission: null,
     storyStep: null,
+    slots: saves.slots(),
+
+    saveSlot: (slot) => {
+      const c = get().career;
+      const ok = c !== null && saves.saveSlot(slot, c);
+      set({ slots: saves.slots() });
+      return ok;
+    },
+    loadSlot: (slot) => {
+      const found = saves.slots()[slot - 1];
+      if (!found) return false;
+      const career = settle(found);
+      set({
+        career,
+        saved: saves.save(career),
+        loadStatus: 'ok',
+        lastRewards: null,
+        lastResult: null,
+        opponentId: null,
+        lastMission: null,
+        lastDeals: [],
+        storyStep: null,
+        place: null,
+      });
+      return true;
+    },
+    deleteSlot: (slot) => {
+      saves.deleteSlot(slot);
+      set({ slots: saves.slots() });
+    },
 
     load: () => {
       const result = saves.load();

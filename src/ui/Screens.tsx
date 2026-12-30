@@ -21,6 +21,7 @@ import { SHIRT_COLORS } from '../game/constants';
 import { gameScore, pointLabel } from '../game/tennisScore';
 import { SHOT_SPECS, SURFACE_INFO, VENUE_SURFACE } from '../game/rules';
 import type { SideStats } from '../game/types';
+import { LineCheckPanel } from './LineCheckPanel';
 import { useStore } from '../state/store';
 import { inviteUrlFor } from '../net/peer';
 import './ui.css';
@@ -341,6 +342,11 @@ function ServeMarker({ show }: { show: boolean }): React.ReactElement {
 }
 
 export function Hud(props: {
+  /** Open the pause menu. */
+  onPause?: () => void;
+  /** Ask for the bird's-eye check of the last ball; matches against the computer only. */
+  onCheck?: () => void;
+  onSkipCheck?: () => void;
   /** Reads this player's shot charge, 0..1. Omitted for a spectator. */
   getCharge?: () => number;
 }): React.ReactElement {
@@ -370,7 +376,7 @@ export function Hud(props: {
   const waiting = connection === 'waiting-for-rejoin';
 
   return (
-    <div className="hud" aria-live="polite">
+    <div className={detail.review ? 'hud is-review' : 'hud'} aria-live="polite">
       <div
         className="scoreboard"
         aria-label={`Sets ${detail.sets[0]} to ${detail.sets[1]}; games ${games[0]} to ${games[1]}; points ${pointLabel(scores, 0, tiebreak)} to ${pointLabel(scores, 1, tiebreak)}`}
@@ -467,6 +473,19 @@ export function Hud(props: {
       ) : null}
 
       <CameraSwitcher />
+
+      {props.onPause && !detail.review && (
+        <button type="button" className="hud-pause" onMouseDown={(e) => e.stopPropagation()} onClick={props.onPause}>
+          Pause <kbd>Esc</kbd>
+        </button>
+      )}
+      {detail.review && detail.call ? (
+        <LineCheckPanel call={detail.call} onSkip={props.onSkipCheck} />
+      ) : detail.call && props.onCheck ? (
+        <button type="button" className="lc-ask" onMouseDown={(e) => e.stopPropagation()} onClick={props.onCheck}>
+          Line check <kbd>B</kbd>
+        </button>
+      ) : null}
 
       {props.getCharge && mode !== 'spectator' ? (
         <PowerMeter getCharge={props.getCharge} />

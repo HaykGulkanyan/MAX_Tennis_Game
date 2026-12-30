@@ -12,6 +12,7 @@
  */
 
 import { COURT, MATCH, NET, PHYSICS, PLAYER, SHOT, TICK } from './constants';
+import { REVIEW, callRally, callServe, isClose } from './lineCall';
 import { bounceFor, gravityFor, SPIN_AFTER_BOUNCE } from './ballPhysics';
 import {
   attributeFactor,
@@ -165,6 +166,8 @@ export function createInitialSnapshot(config: MatchConfig = defaultConfig(), see
     config: sanitizeConfig(config),
     rng: seed >>> 0,
     stats: [{ ...EMPTY_STATS }, { ...EMPTY_STATS }],
+    call: null,
+    review: false,
   };
   resetForNextPoint(snapshot);
   return snapshot;
@@ -209,6 +212,8 @@ function resetForNextPoint(snapshot: GameSnapshot): void {
   snapshot.match.phase = 'serving';
   snapshot.match.reason = null;
   snapshot.match.replay = null;
+  snapshot.call = null;
+  snapshot.review = false;
   placeBallForServe(snapshot);
 }
 
@@ -226,6 +231,26 @@ export function setConfig(snapshot: GameSnapshot, config: MatchConfig): void {
 }
 
 // --- Scoring -------------------------------------------------------------------
+
+/**
+ * Show the bird's-eye check in the pause that has just begun. Everyone sees it,
+ * online too, because it is the pause itself that gets longer.
+ */
+export function startReview(snapshot: GameSnapshot): boolean {
+  if (!snapshot.call || snapshot.review || snapshot.match.phase !== 'point-over') return false;
+  snapshot.review = true;
+  snapshot.match.resetTimer = REVIEW.total;
+  return true;
+}
+
+/** End the check early and get on with the match. */
+export function skipReview(snapshot: GameSnapshot): void {
+  if (snapshot.review) snapshot.match.resetTimer = Math.min(snapshot.match.resetTimer, 0.15);
+}
+
+function reviewIfClose(snapshot: GameSnapshot): void {
+  if (snapshot.call && isClose(snapshot.call)) startReview(snapshot);
+}
 
 function awardPoint(
   snapshot: GameSnapshot,
@@ -630,16 +655,6 @@ export function serviceBoxHalf(snapshot: GameSnapshot): number {
   return -serverHalf(snapshot);
 }
 
-/** Did a serve land in the box it was aimed at? Lines are in. */
-function inServiceBox(snapshot: GameSnapshot, position: Vec3): boolean {
-  const server = snapshot.match.server;
-  const boxHalf = -serverHalf(snapshot);
-  const tol = COURT.lineWidth / 2 + PHYSICS.ballRadius * 0.5;
-  const depth = attackDir(server) * position.z;
-  const along = boxHalf * position.x;
-  return depth > 0 && depth <= COURT.serviceLine + tol && along >= -tol && along <= COURT.halfWidth + tol;
-}
-
 // --- Striking ------------------------------------------------------------------
 
 /**
@@ -844,6 +859,8 @@ function trySwing(
   ball.isServe = false;
   ball.netCord = false;
   ball.rallyHits += 1;
+  // The call belongs to the shot that landed, and this is a new one.
+  snapshot.call = null;
 
   player.swingCooldown = PLAYER.swingCooldown;
   player.swingTimer = 0.22;
@@ -906,19 +923,44 @@ function serve(
   events.push({ type: 'hit', side, power: charge, quality: 1, shot: 'serve' });
 }
 
-/** Did the ball land inside the singles court? */
-function isInBounds(position: Vec3): boolean {
-  return (
-    Math.abs(position.x) <= COURT.halfWidth &&
-    Math.abs(position.z) <= COURT.halfLength
-  );
+/**
+ * After the point the ball rolls on by itself, bouncing off the ground, the
+ * net and the boards, instead of stopping dead where it was called.
+ */
+function coastBall(snapshot: GameSnapshot, dt: number): void {
+  const { position: p, velocity: v } = snapshot.ball;
+  const before = p.z;
+  v.y += PHYSICS.gravity * dt;
+  p.x += v.x * dt;
+  p.y += v.y * dt;
+  p.z += v.z * dt;
+  if (p.y < PHYSICS.ballRadius) {
+    p.y = PHYSICS.ballRadius;
+    v.y = v.y < -0.6 ? -v.y * PHYSICS.bounceRestitution : 0;
+    v.x *= 0.9;
+    v.z *= 0.9;
+  }
+  if (before > 0 !== p.z > 0 && p.y < NET.height) {
+    p.z = before;
+    v.z *= -0.15;
+  }
+  const wideLimit = COURT.halfWidth + COURT.runoffX + 1.3;
+  const farLimit = COURT.halfLength + COURT.runoffZ + 6.6;
+  if (Math.abs(p.x) > wideLimit) {
+    p.x = Math.sign(p.x) * wideLimit;
+    v.x *= -0.35;
+  }
+  if (Math.abs(p.z) > farLimit) {
+    p.z = Math.sign(p.z) * farLimit;
+    v.z *= -0.35;
+  }
 }
 
 function stepBall(snapshot: GameSnapshot, dt: number, events: GameEvent[]): void {
   const ball = snapshot.ball;
   if (ball.dead) return;
 
-  const previousZ = ball.position.z;
+  const from = { ...ball.position };
 
   // Air drag, then (spin-adjusted) gravity.
   const drag = Math.max(0, 1 - PHYSICS.airDrag * dt);
@@ -933,12 +975,18 @@ function stepBall(snapshot: GameSnapshot, dt: number, events: GameEvent[]): void
   // --- Net ---
   // Detect the crossing rather than testing the current position, so a fast
   // ball cannot tunnel straight through the net between two ticks.
-  const crossedNet = previousZ > 0 !== ball.position.z > 0;
+  // The height that counts is the one at the net itself: a fast ball is up to
+  // 40cm past it by the end of the tick.
+  const crossedNet = from.z > 0 !== ball.position.z > 0;
+  const atNet = crossedNet ? from.z / (from.z - ball.position.z) : 0;
+  const netY = from.y + (ball.position.y - from.y) * atNet;
   const tape = NET.height + PHYSICS.ballRadius;
-  if (crossedNet && ball.position.y < tape - NET.cordBand) {
+  if (crossedNet && netY < tape - NET.cordBand) {
     // Into the net: the striker loses the point (or, on a serve, it is a fault).
     const striker = ball.lastHitBy;
-    ball.position.z = 0;
+    ball.position.x = from.x + (ball.position.x - from.x) * atNet;
+    ball.position.y = Math.max(PHYSICS.ballRadius, netY);
+    ball.position.z = from.z > 0 ? 0.01 : -0.01;
     ball.velocity.z *= -NET.clipDamping;
     ball.velocity.x *= NET.clipDamping;
     ball.velocity.y = Math.min(ball.velocity.y, 0);
@@ -950,7 +998,7 @@ function stepBall(snapshot: GameSnapshot, dt: number, events: GameEvent[]): void
     }
     return;
   }
-  if (crossedNet && ball.position.y < tape) {
+  if (crossedNet && netY < tape) {
     // Clipped the tape: the ball loses pace, pops up and dribbles over. In a
     // rally it stays live; a serve that does this and lands in is a let.
     ball.velocity.z *= 0.55;
@@ -962,7 +1010,23 @@ function stepBall(snapshot: GameSnapshot, dt: number, events: GameEvent[]): void
 
   // --- Ground ---
   if (ball.position.y - PHYSICS.ballRadius <= 0) {
+    /*
+     * Go back to the exact point of contact. The end of the tick is up to 45cm
+     * further on for a hard shot, and judging the ball there called one in
+     * four "out" balls wrongly.
+     */
+    const fall = from.y - ball.position.y;
+    const touch = fall > 0 ? clamp((from.y - PHYSICS.ballRadius) / fall, 0, 1) : 0;
+    ball.position.x = from.x + (ball.position.x - from.x) * touch;
+    ball.position.z = from.z + (ball.position.z - from.z) * touch;
     ball.position.y = PHYSICS.ballRadius;
+    /** The rest of this tick, travelled after the bounce. */
+    const carryOn = () => {
+      const left = dt * (1 - touch);
+      ball.position.x += ball.velocity.x * left;
+      ball.position.y += ball.velocity.y * left;
+      ball.position.z += ball.velocity.z * left;
+    };
     const bounce = bounceFor(snapshot.config.surface, ball.spin);
     ball.velocity.y = Math.abs(ball.velocity.y) * bounce.restitution;
     ball.velocity.x *= bounce.friction;
@@ -977,35 +1041,45 @@ function stepBall(snapshot: GameSnapshot, dt: number, events: GameEvent[]): void
     if (ball.bouncesSinceHit === 1) {
       if (ball.isServe) {
         // A serve must land in the box diagonally across.
-        if (!inServiceBox(snapshot, ball.position)) {
+        const call = callServe(ball.position.x, ball.position.z, snapshot.match.server, serviceBoxHalf(snapshot));
+        snapshot.call = call;
+        if (call.out) {
           events.push({ type: 'out' });
           fault(snapshot, events);
+          reviewIfClose(snapshot);
         } else if (ball.netCord) {
           letServe(snapshot, events);
         } else {
           ball.isServe = false;
           if (snapshot.match.serveNumber === 1) snapshot.stats[striker].firstServesIn += 1;
+          carryOn();
         }
         return;
       }
       // First bounce decides in/out.
-      if (!isInBounds(ball.position)) {
+      const landedOnStrikerSide = defendDir(striker) * ball.position.z > 0;
+      const call = callRally(ball.position.x, ball.position.z);
+      snapshot.call = landedOnStrikerSide ? null : call;
+      if (call.out) {
+        events.push({ type: 'out' });
+        awardPoint(snapshot, other(striker), 'out', events);
+        reviewIfClose(snapshot);
+        return;
+      }
+      // Landing on the striker's own side means it never crossed: also out.
+      if (landedOnStrikerSide) {
         events.push({ type: 'out' });
         awardPoint(snapshot, other(striker), 'out', events);
         return;
       }
-      // Landing on the striker's own side means it never crossed: also out.
-      const landedOnStrikerSide = defendDir(striker) * ball.position.z > 0;
-      if (landedOnStrikerSide) {
-        events.push({ type: 'out' });
-        awardPoint(snapshot, other(striker), 'out', events);
-      }
+      carryOn();
       return;
     }
 
     if (ball.bouncesSinceHit >= 2) {
       // Two bounces before the opponent returned it: the striker wins.
       awardPoint(snapshot, striker, 'double-bounce', events);
+      reviewIfClose(snapshot);
     }
   }
 
@@ -1023,6 +1097,7 @@ function stepBall(snapshot: GameSnapshot, dt: number, events: GameEvent[]): void
       fault(snapshot, events);
     } else if (ball.bouncesSinceHit >= 1) {
       awardPoint(snapshot, striker, 'winner', events);
+      reviewIfClose(snapshot);
     } else {
       events.push({ type: 'out' });
       awardPoint(snapshot, other(striker), 'out', events);
@@ -1061,6 +1136,7 @@ export function step(
 
   if (match.phase === 'point-over') {
     match.resetTimer -= dt;
+    if (snapshot.ball.dead) coastBall(snapshot, dt);
     if (match.resetTimer <= 0) resetForNextPoint(snapshot);
     snapshot.tick += 1;
     return events;

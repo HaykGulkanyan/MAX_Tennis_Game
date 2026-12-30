@@ -14,6 +14,7 @@ import { PlayerArt } from './art';
 import { ROSTER_PLAYERS, TIER_INFO, fullName } from '../../career/roster';
 import { displayName, xpToNext } from '../../career/career';
 import { useCareer } from '../../career/useCareer';
+import { ResumeMatch } from '../ResumeMatch';
 import { Portrait } from '../portraits';
 import { useUnlocked } from '../career/useUnlocked';
 
@@ -60,6 +61,8 @@ function MainMenu(props: { actions: SiteActions }): React.ReactElement {
           Your saved career could not be read, and neither could its backup. You can start a new one.
         </p>
       )}
+      <ResumeMatch kind="ai" onResume={actions.onResumeMatch} />
+      <ResumeMatch kind="career" onResume={actions.onResumeMatch} />
       <div className="mm-grid">
         <button type="button" className={`mm-item ${career ? '' : 'mm-item-lime'}`} onClick={actions.onNewCareer}>
           <span className="mm-label">New career</span>

@@ -105,6 +105,17 @@ export type BallState = {
   rallyHits: number;
 };
 
+/** Where a ball landed and how it was called; see game/lineCall.ts. */
+export type LineCall = {
+  x: number;
+  z: number;
+  out: boolean;
+  /** Gap between the ball and the line in metres: above 0 is out, below 0 is in. */
+  margin: number;
+  line: 'sideline' | 'baseline' | 'service line' | 'centre line';
+  serve: boolean;
+};
+
 export type RallyPhase =
   /** Waiting for the server to strike; ball is held at the racket. */
   | 'serving'
@@ -213,6 +224,10 @@ export type GameSnapshot = {
    */
   rng: number;
   stats: [SideStats, SideStats];
+  /** Where the last shot of this point first landed. */
+  call: LineCall | null;
+  /** The bird's-eye check is being shown, so the pause after the point is longer. */
+  review: boolean;
 };
 
 /** Events the host emits for one-shot effects (sound, callouts). */

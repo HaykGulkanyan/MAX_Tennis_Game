@@ -60,9 +60,14 @@ import { MatchLoading } from './ui/cinema/MatchLoading';
 import { ReadySignal } from './scene/ReadySignal';
 import type { EntranceInfo } from './ui/cinema/Entrance';
 import './ui/cinema/cinema.css';
+import './ui/saves.css';
+import { PauseMenu } from './ui/PauseMenu';
+import { careerKey, useMatchSaves } from './state/matchSave';
+import type { SavedKind } from './state/matchSave';
 import { defaultConfig, FORMATS, SURFACE_INFO, VENUE_SURFACE } from './game/rules';
 import type { MatchConfig } from './game/rules';
-import { PERFECT_QUALITY } from './game/simulation';
+import { PERFECT_QUALITY, skipReview, startReview } from './game/simulation';
+import { MATCH } from './game/constants';
 import { cheer, resetCrowd } from './scene/crowdMood';
 import { COMPUTER_AVATAR, WALL_AVATAR, sanitizeProfile } from './game/avatar';
 import { isVenue, settleVote, VENUE_INFO } from './game/venues';
@@ -268,6 +273,7 @@ export default function App() {
   const listedCode = useStore((s) => s.roomCode);
   const hostStatus = useStore((s) => s.connection);
   const gameMode = useStore((s) => s.mode);
+  const lineCheckOn = useStore((s) => s.lineCheck);
   const roomPublic = useStore((s) => s.roomPublic);
   useEffect(() => {
     const waiting = hostStatus === 'hosting' || hostStatus === 'waiting-for-rejoin';
@@ -289,6 +295,8 @@ export default function App() {
   /** The last scene that finished loading; any other is still behind the loading screen. */
   const [readyKey, setReadyKey] = useState(-1);
   const loading = readyKey !== sceneKey;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   /** The cutscene playing, and what happens after it. */
   const [cutscene, setCutscene] = useState<{ id: string; replay: boolean; n: number } | null>(null);
   const afterScene = useRef<(() => void) | null>(null);
@@ -427,6 +435,27 @@ export default function App() {
    */
   const pointReason = useRef<CallReason>(null);
 
+  /** Keep the match against the computer as it stands, between points. */
+  const saveMatch = useCallback((snapshot: GameSnapshot): boolean => {
+    const { mode, venue, difficulty: level, profiles, quickVs } = useStore.getState();
+    if (mode !== 'ai' && mode !== 'career') return false;
+    const { career, opponentId, matchKind } = useCareer.getState();
+    return useMatchSaves.getState().put({
+      version: 1,
+      kind: mode,
+      savedAt: new Date().toISOString(),
+      venue,
+      difficulty: level,
+      profiles,
+      opponentId: mode === 'career' ? opponentId : quickVs,
+      careerKey: mode === 'career' && career ? careerKey(career) : null,
+      matchKind,
+      snapshot: structuredClone(snapshot),
+    });
+  }, []);
+  /** The match as it was after the last point, for leaving in the middle of one. */
+  const lastPoint = useRef<GameSnapshot | null>(null);
+
   const handleEvents = useCallback(
     (events: GameEvent[]) => {
       const { side: mySide, profiles } = useStore.getState();
@@ -531,8 +560,25 @@ export default function App() {
             break;
         }
       }
+      const snapshot = engineRef.current?.snapshot;
+      const { mode, lineCheck } = useStore.getState();
+      const solo = mode === 'ai' || mode === 'career' || mode === 'practice';
+      if (snapshot && solo) {
+        // Line checks are switched off: keep the usual short pause.
+        if (snapshot.review && !lineCheck) {
+          snapshot.review = false;
+          snapshot.match.resetTimer = snapshot.match.replay ? MATCH.replayDelay : MATCH.pointResetDelay;
+        }
+        if (mode !== 'practice' && events.some((e) => e.type === 'score')) {
+          if (matchEnds) useMatchSaves.getState().drop(mode);
+          else {
+            lastPoint.current = structuredClone(snapshot);
+            saveMatch(snapshot);
+          }
+        }
+      }
     },
-    [showCallout],
+    [showCallout, saveMatch],
   );
 
   const teardown = useCallback(() => {
@@ -593,6 +639,9 @@ export default function App() {
         config,
       });
       engineRef.current = engine;
+      lastPoint.current = structuredClone(engine.snapshot);
+      setMenuOpen(false);
+      setSaveFailed(false);
       if (import.meta.env.DEV) Object.assign((window as unknown as Record<string, object>).__maxtennis, { engine });
       setSceneKey((k) => k + 1);
       return engine;
@@ -691,6 +740,39 @@ export default function App() {
     setScreen('playing');
     openEntrance(careerEntrance(career, opponent, matchKind, useStore.getState().venue));
   }, [buildEngine, openEntrance, setMode, setProfiles, setScreen, setSide]);
+
+  /** Go back into a saved match, at the score it was left with. */
+  const resumeMatch = useCallback(
+    (kind: SavedKind) => {
+      const saved = useMatchSaves.getState()[kind];
+      const career = useCareer.getState().career;
+      if (!saved) return;
+      if (kind === 'career' && (!career || saved.careerKey !== careerKey(career))) return;
+      const opponent = saved.opponentId ? rosterPlayer(saved.opponentId) : undefined;
+      if (kind === 'career' && !opponent) return;
+      initAudio();
+      playUiClick();
+      useStore.getState().setVenue(saved.venue);
+      if (kind === 'career') {
+        useCareer.getState().setOpponent(saved.opponentId);
+        useCareer.getState().setMatchKind(saved.matchKind);
+        careerRecorded.current = false;
+      }
+      const level = kind === 'career' && opponent ? aiDifficulty(opponent.tier) : saved.difficulty;
+      const ai = createAi(level, 1, opponent?.style);
+      aiRef.current = ai;
+      setSide(0);
+      setProfiles(saved.profiles);
+      const engine = buildEngine('authority', 0, (snapshot, s) => ai(snapshot, s), undefined, undefined, saved.snapshot.config);
+      engine.snapshot = structuredClone(saved.snapshot);
+      lastPoint.current = structuredClone(saved.snapshot);
+      const m = saved.snapshot.match;
+      syncMatch({ scores: m.scores, games: m.games, phase: m.phase, server: m.server, winner: null });
+      setMode(kind);
+      setScreen('playing');
+    },
+    [buildEngine, setMode, setProfiles, setScreen, setSide, syncMatch],
+  );
 
   // --- Venue vote --------------------------------------------------------
 
@@ -1123,6 +1205,63 @@ export default function App() {
     guestRef.current?.send({ kind: 'rematch' });
   }, [hostOpenVote, openSoloVote, setScreen, teardown]);
 
+  // --- Pause menu, saving and line checks ----------------------------------
+
+  const online = gameMode === 'host' || gameMode === 'guest' || gameMode === 'spectator';
+  const openMenu = useCallback(() => {
+    const { mode, entrance: walkingOn, screen: current } = useStore.getState();
+    if (current !== 'playing' || walkingOn) return;
+    if (mode === 'ai' || mode === 'career' || mode === 'practice') engineRef.current?.setPaused(true);
+    setMenuOpen(true);
+  }, []);
+  const closeMenu = useCallback(() => {
+    const { mode } = useStore.getState();
+    setMenuOpen(false);
+    // Online, a pause belongs to a dropped opponent, not to this menu.
+    if (mode === 'ai' || mode === 'career' || mode === 'practice') engineRef.current?.setPaused(false);
+  }, []);
+  const saveAndLeave = useCallback(() => {
+    if (!lastPoint.current || !saveMatch(lastPoint.current)) {
+      setSaveFailed(true);
+      return;
+    }
+    const career = useStore.getState().mode === 'career';
+    setMenuOpen(false);
+    exitToMenu();
+    // The way back in is on the career's home screen.
+    if (career) setScreen('career');
+  }, [exitToMenu, saveMatch, setScreen]);
+  const leaveUnsaved = useCallback(() => {
+    const { mode } = useStore.getState();
+    if (mode === 'ai' || mode === 'career') useMatchSaves.getState().drop(mode);
+    setMenuOpen(false);
+    exitToMenu();
+  }, [exitToMenu]);
+
+  /** The bird's-eye check of any ball, asked for by the player. */
+  const checkLine = useCallback(() => {
+    if (engineRef.current && useStore.getState().lineCheck) startReview(engineRef.current.snapshot);
+  }, []);
+  const skipCheck = useCallback(() => {
+    if (engineRef.current) skipReview(engineRef.current.snapshot);
+  }, []);
+
+  useEffect(() => {
+    if (screen !== 'playing' || loading) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.code === 'Escape') {
+        if (menuOpen) closeMenu();
+        else openMenu();
+      } else if (event.code === 'KeyB' && !online && !menuOpen) {
+        if (engineRef.current?.snapshot.review) skipCheck();
+        else checkLine();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [screen, loading, menuOpen, online, openMenu, closeMenu, checkLine, skipCheck]);
+
   // Move to the end screen when the match is decided. A career match is
   // recorded right here, once, so the result is saved even if the player
   // closes the page on the end screen.
@@ -1285,7 +1424,24 @@ export default function App() {
       )}
 
       {screen === 'playing' && loading && <MatchLoading />}
-      {screen === 'playing' && !loading && !entrance && <Hud getCharge={readCharge} />}
+      {screen === 'playing' && !loading && !entrance && (
+        <Hud
+          getCharge={readCharge}
+          onPause={openMenu}
+          onCheck={online || !lineCheckOn ? undefined : checkLine}
+          onSkipCheck={online ? undefined : skipCheck}
+        />
+      )}
+      {screen === 'playing' && !loading && menuOpen && (
+        <PauseMenu
+          online={online}
+          canSave={gameMode === 'ai' || gameMode === 'career'}
+          failed={saveFailed}
+          onResume={closeMenu}
+          onSave={saveAndLeave}
+          onLeave={leaveUnsaved}
+        />
+      )}
       {screen === 'playing' && !loading && entrance && <Entrance info={entrance} clock={readWalkOn} onDone={closeEntrance} />}
       {screen === 'menu' && opening && <Opening onDone={endOpening} />}
       {screen === 'menu' && !opening && (
@@ -1297,6 +1453,7 @@ export default function App() {
           onPractice={() => openSoloVote('practice')}
           onNewCareer={openCreator}
           onContinueCareer={openCareer}
+          onResumeMatch={resumeMatch}
         />
       )}
       {screen === 'vote' && <VoteScreen onVote={castVote} onLeave={exitToMenu} />}
@@ -1361,6 +1518,7 @@ export default function App() {
             setScreen('menu');
           }}
           onNewCareer={openCreator}
+          onResumeMatch={resumeMatch}
         />
       )}
       {screen === 'rewards' && (
