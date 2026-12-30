@@ -34,6 +34,7 @@ import * as THREE from 'three';
 import { VENUES } from '../game/venues';
 import type { Venue, VenuePalette } from '../game/venues';
 import { DRACO_PATH } from './draco';
+import { venueUrl } from './modelUrls';
 
 /* ------------------------------------------------------------------ *
  * Sky
@@ -87,13 +88,9 @@ export function Sky({ palette }: { palette: VenuePalette }): null {
  * Loading
  * ------------------------------------------------------------------ */
 
-function mapUrl(venue: Venue): string {
-  return `${import.meta.env.BASE_URL}models/venue_${venue}.glb`;
-}
-
 // All three are small (~600KB together), so fetch them up front: whichever
 // venue wins the vote is then ready by the time the match starts.
-for (const venue of VENUES) useGLTF.preload(mapUrl(venue), DRACO_PATH);
+for (const venue of VENUES) useGLTF.preload(venueUrl(venue), DRACO_PATH);
 
 type Flags = { flat?: number; unlit?: number; nofog?: number };
 
@@ -133,7 +130,7 @@ const CLOUD_SPAN = 1400;
 const CLOUD_SPEED = 1.6;
 
 function VenueMap({ venue, farSign }: { venue: Venue; farSign: number }): React.ReactElement {
-  const gltf = useGLTF(mapUrl(venue), DRACO_PATH);
+  const gltf = useGLTF(venueUrl(venue), DRACO_PATH);
 
   const { root, movers } = useMemo(() => {
     const root = gltf.scene.clone(true);

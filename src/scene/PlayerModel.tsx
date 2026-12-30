@@ -33,10 +33,8 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import type { Avatar, FacialHair } from '../game/avatar';
 import { RACKET_MODEL_INFO } from '../game/avatar';
 import { DRACO_PATH } from './draco';
+import { modelUrl } from './modelUrls';
 
-function modelUrl(character: Avatar['character']): string {
-  return `${import.meta.env.BASE_URL}models/${character === 'custom' ? 'player' : character}.glb`;
-}
 // The guest characters are about 2 MB each, so they load only when picked.
 useGLTF.preload(modelUrl('max'), DRACO_PATH);
 useGLTF.preload(modelUrl('custom'), DRACO_PATH);

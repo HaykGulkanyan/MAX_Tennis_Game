@@ -38,6 +38,10 @@ type Props = {
   input: InputController;
   /** Which side this client's camera follows. */
   side: PlayerSide;
+  /** Still behind the loading screen: the walk-on waits. */
+  loading: boolean;
+  /** Hold play too while loading. Never online, where the other player is already on court. */
+  hold: boolean;
 };
 
 /**
@@ -155,7 +159,7 @@ const scratch = {
   camForward: new THREE.Vector3(),
 };
 
-export function GameScene({ engine, input, side }: Props) {
+export function GameScene({ engine, input, side, loading, hold }: Props) {
   const { camera, gl } = useThree();
 
   const player0 = useRef<THREE.Group>(null);
@@ -250,7 +254,7 @@ export function GameScene({ engine, input, side }: Props) {
 
     // 2. Advance the simulation. The engine runs its own fixed-step clock
     // internally, so a variable frame delta is fine here.
-    engine.advance(delta);
+    if (!hold) engine.advance(delta);
 
     const snapshot = engine.snapshot;
 
@@ -440,7 +444,7 @@ export function GameScene({ engine, input, side }: Props) {
     // The set pieces take the camera over completely.
     let pose: CameraPose | null = null;
     if (entrance) {
-      walkOn.t += Math.min(delta, 0.1);
+      if (!loading) walkOn.t += Math.min(delta, 0.1);
       if (entrancePart(walkOn.t) !== 'court') {
         pose = entrancePose(walkOn.t, side, [snapshot.players[0].position, snapshot.players[1].position]);
       } else {

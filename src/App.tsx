@@ -56,6 +56,8 @@ import { emitFx, reducedMotion } from './scene/fx';
 import { walkOn } from './scene/director';
 import { Opening } from './ui/cinema/Opening';
 import { Entrance } from './ui/cinema/Entrance';
+import { MatchLoading } from './ui/cinema/MatchLoading';
+import { ReadySignal } from './scene/ReadySignal';
 import type { EntranceInfo } from './ui/cinema/Entrance';
 import './ui/cinema/cinema.css';
 import { defaultConfig, FORMATS, SURFACE_INFO, VENUE_SURFACE } from './game/rules';
@@ -284,6 +286,9 @@ export default function App() {
   const [joiningCode, setJoiningCode] = useState<string | null>(null);
   /** Bumped to force the Canvas to remount cleanly between matches. */
   const [sceneKey, setSceneKey] = useState(0);
+  /** The last scene that finished loading; any other is still behind the loading screen. */
+  const [readyKey, setReadyKey] = useState(-1);
+  const loading = readyKey !== sceneKey;
   /** The cutscene playing, and what happens after it. */
   const [cutscene, setCutscene] = useState<{ id: string; replay: boolean; n: number } | null>(null);
   const afterScene = useRef<(() => void) | null>(null);
@@ -1267,17 +1272,21 @@ export default function App() {
           camera={{ fov: CAMERA_FOV, position: initialCameraPosition(side), near: 0.1, far: 700 }}
         >
           {/* Slow graphics: draw fewer pixels rather than fewer frames. */}
-          <PerformanceMonitor bounds={() => [45, 58]} flipflops={2} onDecline={lowerSharpness} />
+          {!loading && <PerformanceMonitor bounds={() => [45, 58]} flipflops={2} onDecline={lowerSharpness} />}
+          <ReadySignal onReady={() => setReadyKey(sceneKey)} />
           <GameScene
             engine={engineRef.current}
             input={inputRef.current}
             side={side}
+            loading={loading}
+            hold={loading && gameMode !== 'host' && gameMode !== 'guest'}
           />
         </Canvas>
       )}
 
-      {screen === 'playing' && !entrance && <Hud getCharge={readCharge} />}
-      {screen === 'playing' && entrance && <Entrance info={entrance} clock={readWalkOn} onDone={closeEntrance} />}
+      {screen === 'playing' && loading && <MatchLoading />}
+      {screen === 'playing' && !loading && !entrance && <Hud getCharge={readCharge} />}
+      {screen === 'playing' && !loading && entrance && <Entrance info={entrance} clock={readWalkOn} onDone={closeEntrance} />}
       {screen === 'menu' && opening && <Opening onDone={endOpening} />}
       {screen === 'menu' && !opening && (
         <LandingScreen

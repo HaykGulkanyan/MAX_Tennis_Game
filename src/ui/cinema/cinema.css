@@ -64,3 +64,20 @@
 .set-range { display: grid; grid-template-columns: 110px 1fr 34px; gap: 14px; align-items: center; padding: 8px 0; }
 .set-range input { width: 100%; accent-color: #2f7fe8; }
 .set-range output { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Loading a match. Only transforms move: they keep going while the page is busy. */
+.ml { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; color: #fff; background: radial-gradient(ellipse at 50% 60%, #14245a, #070d1a 70%); }
+.ml p { margin: 0; }
+.ml-ball { width: 46px; height: 46px; margin-bottom: 14px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #f0ff7a, #d4f522 55%, #9cb80f); animation: ml-bounce 0.55s cubic-bezier(0.3, 0, 0.7, 0.4) infinite alternate; }
+.ml-surface { color: #d4f522; font: 700 15px 'Inter', system-ui, sans-serif; letter-spacing: 0.14em; text-transform: uppercase; }
+.ml-title { font: italic 800 clamp(40px, 8vw, 84px)/0.95 'Barlow Condensed', 'Arial Narrow', sans-serif; text-transform: uppercase; }
+.ml-note { font: 500 17px 'Inter', system-ui, sans-serif; }
+.ml-bar { width: min(280px, 70vw); height: 5px; margin: 10px 0; overflow: hidden; background: rgba(255, 255, 255, 0.16); }
+.ml-bar span { display: block; width: 40%; height: 100%; background: #d4f522; animation: ml-slide 1.3s ease-in-out infinite; }
+.ml-tip { color: #c9d5ea; font: 500 15px 'Inter', system-ui, sans-serif; }
+@keyframes ml-bounce { from { transform: translateY(-34px); } to { transform: translateY(8px); } }
+@keyframes ml-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ml-ball { animation: none; }
+  .ml-bar span { animation-duration: 4s; }
+}
