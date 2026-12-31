@@ -104,24 +104,8 @@ export const repairShirt = cached((source) => {
 });
 
 /* ------------------------------------------------------------------ *
- * Hair and headband
+ * Headband
  * ------------------------------------------------------------------ */
-
-/** Short hair came with two loose slabs floating in front of the ears. */
-export const repairShortHair = cached((source) => {
-  const pos = source.getAttribute('position') as THREE.BufferAttribute;
-  const loose = (v: number) =>
-    Math.abs(pos.getX(v)) > 0.085 && pos.getY(v) > 1.633 && pos.getY(v) < 1.68 && pos.getZ(v) < -0.042;
-  const from = (source.index as THREE.BufferAttribute).array;
-  const index: number[] = [];
-  for (let t = 0; t < from.length; t += 3) {
-    if (loose(from[t]) && loose(from[t + 1]) && loose(from[t + 2])) continue;
-    index.push(from[t], from[t + 1], from[t + 2]);
-  }
-  const out = source.clone();
-  out.setIndex(index);
-  return out;
-});
 
 /** The headband as worn over hair, which otherwise pokes through it. */
 export const headbandOverHair = cached((source) => {

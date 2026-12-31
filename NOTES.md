@@ -500,4 +500,6 @@ test player miss, offset the spot they run to (see check 21).
 - **Court grain, wear and the net** are drawn in code in `src/scene/textures.ts`.
 - **Bots**: the first read of a shot always counts, however late (`hasRead` in `src/game/ai.ts`); before, easy stood still on about 42% of the balls it had to run for. The match seed is mixed into the bot's randomness so misreads differ from match to match. `npm run check:ai` compares both sides.
 - **Running**: in `src/scene/PlayerModel.tsx` the legs keep running while the waist turns the upper body to prepare. Some foot slide remains because there is only one run clip; a side-step clip made in Blender would remove it.
-- **Character mesh repairs** (shirt seams, beards, headband) are made once at load in `src/scene/playerMesh.ts`. Hands, eyelids and the afro, spiky and ponytail hair still need Blender.
+- **Character mesh repairs** (shirt seams, beards, headband) are made once at load in `src/scene/playerMesh.ts`. The heavy eyelids still need Blender.
+- **Hair** on the build-your-own model is made in code, lock by lock, in `src/scene/hairMesh.ts`; the hair inside `player.glb` is never shown. Each style has three fits: free, under a headband and under a cap.
+- **Hands** are sculpted in code in `src/scene/handMesh.ts`, closed round the grip, and replace the ones in `player.glb`. The positions come from `art/player/build_player.py`: if the arm or grip changes there, change them here too.

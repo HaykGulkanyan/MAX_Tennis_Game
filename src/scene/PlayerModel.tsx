@@ -34,7 +34,9 @@ import type { Avatar, FacialHair } from '../game/avatar';
 import { RACKET_MODEL_INFO } from '../game/avatar';
 import { DRACO_PATH } from './draco';
 import { modelUrl } from './modelUrls';
-import { facialHairGeometry, headbandOverHair, repairShirt, repairShortHair } from './playerMesh';
+import { hairGeometry, type HairFit, type HairStyle } from './hairMesh';
+import { handsGeometry, withoutHands } from './handMesh';
+import { facialHairGeometry, headbandOverHair, repairShirt } from './playerMesh';
 
 // The guest characters are about 2 MB each, so they load only when picked.
 useGLTF.preload(modelUrl('max'), DRACO_PATH);
@@ -110,9 +112,9 @@ const VARIANTS = new Set<string>([
 function visibleVariants(avatar: Avatar): Set<string> {
   const show = new Set<string>(FACE_PARTS[avatar.face]);
   if (avatar.face === 'cool') show.add('Sunglasses');
-  // A cap sits over the crown, so only hair that hangs below it still shows.
+  // A cap presses hair flat and the rest shows below it; a mohawk has no rest.
   const hair = HAIR_NODES[avatar.hairStyle];
-  const hairUnderCap = avatar.accessory === 'cap' && avatar.hairStyle !== 'long' && avatar.hairStyle !== 'ponytail';
+  const hairUnderCap = avatar.accessory === 'cap' && avatar.hairStyle === 'mohawk';
   if (hair && !hairUnderCap) show.add(hair);
   if (avatar.accessory === 'cap') show.add('Cap');
   if (avatar.accessory === 'headband') show.add('Headband');
@@ -163,14 +165,17 @@ type Extras = {
   head: THREE.Object3D | null;
   /** Two fits of the headband: on skin, and over hair. */
   headband: { mesh: THREE.Mesh; bare: THREE.BufferGeometry; overHair: THREE.BufferGeometry } | null;
+  /** One mesh per style; its geometry is made when the style is first worn. */
+  hair: Map<HairStyle, THREE.SkinnedMesh>;
 };
 
 function buildExtras(model: THREE.Object3D, materials: Map<string, THREE.MeshStandardMaterial>): Extras {
-  const extras: Extras = { jacket: null, facial: new Map(), racket: [], chest: null, head: null, headband: null };
+  const extras: Extras = { jacket: null, facial: new Map(), racket: [], chest: null, head: null, headband: null, hair: new Map() };
   extras.chest = model.getObjectByName('chest') ?? null;
   extras.head = model.getObjectByName('head') ?? null;
   let shirt: THREE.SkinnedMesh | null = null;
   let skin: THREE.BufferGeometry | null = null;
+  let body: THREE.SkinnedMesh | null = null;
   model.traverse((node) => {
     const mesh = node as THREE.SkinnedMesh;
     if (!mesh.isMesh) return;
@@ -179,8 +184,13 @@ function buildExtras(model: THREE.Object3D, materials: Map<string, THREE.MeshSta
       mesh.geometry = repairShirt(mesh.geometry);
       shirt = mesh;
     }
-    if (name === 'Skin') skin = mesh.geometry;
-    if (mesh.name === 'Hair_short') mesh.geometry = repairShortHair(mesh.geometry);
+    if (name === 'Skin' && mesh.isSkinnedMesh) {
+      skin = mesh.geometry;
+      body = mesh;
+    }
+    for (const [style, node] of Object.entries(HAIR_NODES)) {
+      if (node === mesh.name && mesh.isSkinnedMesh) extras.hair.set(style as HairStyle, mesh);
+    }
     if (mesh.name === 'Headband') {
       extras.headband = { mesh, bare: mesh.geometry, overHair: headbandOverHair(mesh.geometry) };
     }
@@ -217,6 +227,32 @@ function buildExtras(model: THREE.Object3D, materials: Map<string, THREE.MeshSta
   shirtMesh.parent.add(jacket);
   jacket.bind(shirtMesh.skeleton, shirtMesh.bindMatrix);
   extras.jacket = jacket;
+
+  // Lighter and darker hairs are painted into the hair's own geometry.
+  const hairMaterial = materials.get('Hair');
+  if (hairMaterial) {
+    hairMaterial.vertexColors = true;
+    hairMaterial.roughness = 0.62;
+  }
+
+  // Hands with fingers, in place of the file's mittens.
+  const bodyMesh = body as THREE.SkinnedMesh | null;
+  if (bodyMesh) {
+    const bone = (name: string) => bodyMesh.skeleton.bones.findIndex((b) => b.name === THREE.PropertyBinding.sanitizeNodeName(name));
+    const arms = {
+      hand: [bone('hand.L'), bone('hand.R')] as [number, number],
+      forearm: [bone('forearm.L'), bone('forearm.R')] as [number, number],
+    };
+    if ([...arms.hand, ...arms.forearm].every((i) => i >= 0)) {
+      const hands = new THREE.SkinnedMesh(handsGeometry(arms), bodyMesh.material);
+      hands.name = 'Hands';
+      hands.castShadow = true;
+      hands.frustumCulled = false;
+      (bodyMesh.parent ?? model).add(hands);
+      hands.bind(bodyMesh.skeleton, bodyMesh.bindMatrix);
+      bodyMesh.geometry = withoutHands(bodyMesh.geometry);
+    }
+  }
 
   // Facial hair, all bound to the head bone.
   const headIndex = shirtMesh.skeleton.bones.findIndex((b) => b.name === 'head');
@@ -405,6 +441,11 @@ function applyLook(
       mesh.visible = style === avatar.facialHair;
     });
     applyRacketHead(extras, racketInfo.head);
+    if (avatar.hairStyle !== 'none') {
+      const mesh = extras.hair.get(avatar.hairStyle);
+      const fit: HairFit = avatar.accessory === 'cap' ? 'cap' : avatar.accessory === 'headband' ? 'band' : 'free';
+      if (mesh) mesh.geometry = hairGeometry(avatar.hairStyle, fit, mesh.skeleton.bones.findIndex((b) => b.name === 'head'));
+    }
     if (extras.headband) {
       const { mesh, bare, overHair } = extras.headband;
       mesh.geometry = avatar.hairStyle === 'none' || avatar.hairStyle === 'mohawk' ? bare : overHair;
